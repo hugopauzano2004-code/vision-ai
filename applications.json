@@ -1,0 +1,18 @@
+{
+  "_aide": [
+    "Clé : le nom de l'application tel qu'il apparaît dans le menu Démarrer de Windows,",
+    "ou à défaut une commande (\"notepad.exe\"), un chemin (\"C:\\\\...\\\\appli.exe\") ou une adresse web.",
+    "Valeur : les noms que vous prononcez pour l'ouvrir, en minuscules.",
+    "Les applications absentes de cette liste sont cherchées automatiquement dans le menu Démarrer."
+  ],
+  "applications": {
+    "Discord": ["discord"],
+    "Google Chrome": ["chrome", "google chrome", "navigateur", "le navigateur"],
+    "Visual Studio Code": ["vs code", "vscode", "visual studio code", "visual studio", "code"],
+    "Outlook": ["outlook", "mail", "mails", "mes mails", "messagerie", "courrier"],
+    "Outlook (classic)": ["outlook classique", "ancien outlook"],
+    "Mammouth AI": ["mammouth", "mammouth ai", "mammoth", "mammoth ai"],
+    "Spotify": ["spotify"],
+    "Calculatrice": ["calculatrice", "la calculatrice", "calculette"]
+  }
+}

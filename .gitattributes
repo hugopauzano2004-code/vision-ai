@@ -1,0 +1,2 @@
+# cmd.exe lit mal les .bat sans fins de ligne Windows.
+*.bat text eol=crlf

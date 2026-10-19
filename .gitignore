@@ -1,0 +1,16 @@
+# Secrets (ne jamais publier) — .env.example reste versionné comme modèle
+.env
+
+# Environnement virtuel
+.venv/
+
+# Cache Python (à la racine et dans vision/)
+__pycache__/
+*.py[cod]
+
+# Données personnelles générées à l'exécution
+.spotify_cache
+derniere_photo.jpg
+Captures Vision/
+vision.log
+*.log

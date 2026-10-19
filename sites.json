@@ -1,0 +1,13 @@
+{
+  "_aide": [
+    "Clé : le nom du site, tel que Vision le dira (« J'ouvre YouTube »).",
+    "adresse : l'adresse complète du site ; noms : ce que vous prononcez, en minuscules.",
+    "Un site absent de cette liste est quand même ouvert si Claude connaît son adresse."
+  ],
+  "sites": {
+    "YouTube": {"adresse": "https://www.youtube.com", "noms": ["youtube", "you tube"]},
+    "Gmail": {"adresse": "https://mail.google.com", "noms": ["gmail", "g mail", "mes mails gmail"]},
+    "Netflix": {"adresse": "https://www.netflix.com", "noms": ["netflix"]},
+    "Google": {"adresse": "https://www.google.com", "noms": ["google", "google point com"]}
+  }
+}

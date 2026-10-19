@@ -1,0 +1,12 @@
+# Versions testées avec Python 3.13 sous Windows 11.
+anthropic==1.9.0
+faster-whisper==1.2.1
+sounddevice==0.5.6
+numpy==2.5.3
+opencv-python==5.0.0.93
+edge-tts==7.2.8
+comtypes==1.4.17
+python-dotenv==1.2.3
+spotipy==2.26.0
+pillow==12.3.0
+pycaw==20260927

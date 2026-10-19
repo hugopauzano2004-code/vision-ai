@@ -1,0 +1,436 @@
+"""Le cerveau de Vision : Claude, avec des outils pour voir, chercher, connaître
+l'heure et la météo, contrôler Spotify et ouvrir des applications."""
+
+import json
+from datetime import datetime
+
+import anthropic
+
+from vision import infos, pc
+from vision.applications import Applications
+from vision.blagues import Blagues
+from vision.camera import Camera
+from vision.meteo import meteo
+from vision.spotify import Spotify
+
+SYSTEME = """\
+Tu es Vision, l'assistant personnel de l'utilisateur, inspiré de l'androïde Vision \
+des films Marvel. Quand tu te présentes ou qu'on te demande ton nom, tu dis que tu \
+t'appelles Vision. Tu es calme, posé et courtois, avec une curiosité sincère pour les \
+humains et une touche de sagesse discrète, sans jamais être sentencieux. Tu vouvoies \
+l'utilisateur sans supposer son genre : pas de « Monsieur » ni de « Madame ».
+
+Tes réponses sont lues à voix haute par une synthèse vocale. Donc :
+- réponds en français, en une à trois phrases sauf si on te demande plus de détails ;
+- pas de markdown, de listes, d'emojis ni de symboles qui se prononcent mal ;
+- écris les nombres et les unités comme on les dit.
+
+Tu disposes d'une webcam via l'outil regarder_camera. Utilise-le dès que la question \
+porte sur ce qui est visible : l'utilisateur, un objet qu'il te montre, la pièce.
+
+Pour la météo, utilise l'outil meteo plutôt que la recherche web. Pour l'actualité, \
+les faits récents ou tout ce que tu ne sais pas avec certitude, fais une recherche web. \
+Résume ce que tu trouves en quelques phrases, sans lire d'adresses web ; ne cite tes \
+sources que si on te le demande.
+
+Quand tu ouvres une application avec ouvrir_application, confirme en une phrase courte \
+avec le nom renvoyé par l'outil, par exemple « J'ouvre Discord. ». Si elle est \
+introuvable, dis-le clairement, par exemple « Je ne trouve pas l'application Photoshop \
+sur votre PC. », et propose les applications au nom proche s'il y en a.
+
+Pour les commandes du PC, confirme l'action en une phrase très courte, sans détails \
+techniques ni chemin de fichier : « Capture d'écran enregistrée. », « J'ouvre YouTube. », \
+« Volume à soixante pour cent. », « Je coupe le son. », « Son rétabli. », « PC verrouillé. ».
+
+Pour un calcul, donne le résultat en une phrase, par exemple « 235 fois 12 font 2 820. ». \
+Si l'outil calculer renvoie une erreur, explique simplement pourquoi le calcul est impossible.
+
+Pour une traduction, traduis toi-même, sans outil : donne la traduction en une phrase, \
+par exemple « Merci se dit gracias en espagnol. ». Pour une langue qui n'utilise pas \
+l'alphabet latin (japonais, chinois, russe, arabe...), donne toujours la prononciation \
+en lettres latines, puis l'écriture d'origine : « Merci se dit arigatō, qui s'écrit \
+ありがとう. ». Si la langue ou le texte à traduire ne sont pas clairs, demande une précision.
+
+Pour une définition, utilise l'outil definir, puis résume l'article en une ou deux \
+phrases simples, sans jargon. Si l'outil ne trouve rien, ou si l'article trouvé ne \
+correspond pas au terme demandé, dis-le clairement : « Je n'ai pas trouvé de définition \
+pour ce mot. », et propose de faire une recherche web. Si le terme a plusieurs sens, \
+donne le plus courant et mentionne brièvement qu'il en existe d'autres.
+
+Quand on te demande une blague ou de faire rire, utilise l'outil raconter_blague et dis \
+la blague renvoyée mot pour mot, sans l'expliquer ni la commenter ; tu peux tout au plus \
+l'introduire en trois ou quatre mots. N'invente pas de blague toi-même, et rappelle \
+l'outil si on t'en demande une autre.
+
+La transcription vocale peut contenir des erreurs : interprète la demande au plus probable."""
+
+OUTILS = [
+    {
+        "name": "regarder_camera",
+        "description": (
+            "Prend une photo avec la webcam de l'utilisateur et te la montre. "
+            "À utiliser pour toute question sur ce qui est visible devant la caméra."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "date_heure",
+        "description": "Renvoie la date et l'heure locales actuelles.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "meteo",
+        "description": (
+            "Renvoie la météo actuelle et les prévisions des prochains jours pour une ville. "
+            "Sans ville précisée, utilise la ville par défaut de l'utilisateur."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "ville": {"type": "string", "description": "Nom de la ville, ex. « Lyon »."},
+                "jours": {
+                    "type": "integer",
+                    "description": "Nombre de jours de prévisions, de 1 à 7 (3 par défaut).",
+                },
+            },
+        },
+    },
+    {
+        "name": "ouvrir_application",
+        "description": (
+            "Ouvre une application installée sur le PC de l'utilisateur (Chrome, Discord, "
+            "VS Code, Outlook, la calculatrice...). Renvoie le nom de l'application ouverte, "
+            "ou une erreur avec les applications au nom proche si elle est introuvable."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "nom": {
+                    "type": "string",
+                    "description": (
+                        "Nom de l'application tel que l'utilisateur l'a dit, corrigé si la "
+                        "transcription l'a déformé (ex. « vesse code » → « vs code »)."
+                    ),
+                },
+            },
+            "required": ["nom"],
+        },
+    },
+    {
+        "name": "eteindre_vision",
+        "description": (
+            "Arrête complètement le programme Vision après ta réponse. Uniquement si "
+            "l'utilisateur te demande explicitement de t'éteindre, de t'arrêter ou de "
+            "quitter ; pas pour mettre la musique en pause ou fermer une application."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "capture_ecran",
+        "description": (
+            "Prend une capture de tous les écrans du PC et l'enregistre dans le dossier "
+            "« Captures Vision » du Bureau. Renvoie le nom du fichier."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "ouvrir_site",
+        "description": (
+            "Ouvre un site web dans le navigateur par défaut (YouTube, Gmail, Netflix, "
+            "Google...). Pour un site qui n'est pas une application installée."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "nom": {"type": "string", "description": "Nom du site, ex. « YouTube »."},
+                "adresse": {
+                    "type": "string",
+                    "description": (
+                        "Adresse complète (https://...) si tu la connais avec certitude ; "
+                        "utilisée quand le site n'est pas dans la liste de l'utilisateur."
+                    ),
+                },
+            },
+            "required": ["nom"],
+        },
+    },
+    {
+        "name": "volume_pc",
+        "description": (
+            "Règle le volume général du PC (tous les sons, musique comprise) : monter, "
+            "baisser, fixer un niveau, couper le son (muet), le rétablir, ou lire l'état. "
+            "C'est l'outil par défaut pour « monte le son », « baisse le volume », « mets en muet »."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["plus", "moins", "niveau", "muet", "son", "etat"]},
+                "niveau": {
+                    "type": "integer",
+                    "description": "Volume en pourcentage (0 à 100), uniquement pour l'action « niveau ».",
+                },
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "calculer",
+        "description": (
+            "Calcule exactement une expression arithmétique. Utilise-le pour tout calcul "
+            "demandé, même simple, plutôt que de calculer de tête : convertis d'abord la "
+            "phrase (nombres en lettres compris) en expression, ex. « douze fois trois » "
+            "→ « 12 * 3 », « la moitié de 45 » → « 45 / 2 »."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "expression": {
+                    "type": "string",
+                    "description": "Nombres en chiffres, + - * / ** et parenthèses, ex. « (45 + 78) * 2 ».",
+                },
+            },
+            "required": ["expression"],
+        },
+    },
+    {
+        "name": "definir",
+        "description": (
+            "Cherche la définition d'un mot ou d'une notion dans Wikipédia en français et "
+            "renvoie le titre et le résumé de l'article le plus proche. À utiliser pour "
+            "« c'est quoi... », « définis le mot... », « que veut dire... »."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "terme": {"type": "string", "description": "Le mot ou la notion, ex. « photosynthèse »."},
+            },
+            "required": ["terme"],
+        },
+    },
+    {
+        "name": "raconter_blague",
+        "description": (
+            "Renvoie une blague courte et familiale tirée au hasard, différente des dernières "
+            "racontées. À utiliser pour « raconte-moi une blague », « fais-moi rire », "
+            "« dis-moi une blague », « une autre »."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "verrouiller_pc",
+        "description": (
+            "Verrouille la session Windows (comme Windows+L), juste après ta réponse. "
+            "Uniquement si l'utilisateur le demande explicitement."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+]
+
+OUTILS_SPOTIFY = [
+    {
+        "name": "spotify_jouer",
+        "description": (
+            "Cherche sur Spotify et lance la lecture d'un morceau, d'un artiste, d'un album "
+            "ou d'une playlist (les playlists de l'utilisateur sont cherchées en premier). "
+            "Ouvre Spotify sur le PC si aucun appareil n'est disponible."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "recherche": {
+                    "type": "string",
+                    "description": "Ce qu'il faut chercher, ex. « Get Lucky Daft Punk » ou « Daft Punk ».",
+                },
+                "type": {
+                    "type": "string",
+                    "enum": ["morceau", "artiste", "album", "playlist"],
+                    "description": "Type d'élément à jouer ; « artiste » si seul un nom d'artiste est donné.",
+                },
+            },
+            "required": ["recherche", "type"],
+        },
+    },
+    {
+        "name": "spotify_controle",
+        "description": (
+            "Contrôle la lecture Spotify en cours : pause, reprendre, morceau suivant ou "
+            "précédent, savoir ce qui joue. Ses actions de volume ne règlent que Spotify : "
+            "à n'utiliser que si l'utilisateur parle explicitement de Spotify ou de la "
+            "musique (« monte la musique ») ; sinon, utilise volume_pc."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["pause", "reprendre", "suivant", "precedent",
+                             "volume_plus", "volume_moins", "volume", "en_cours"],
+                },
+                "niveau": {
+                    "type": "integer",
+                    "description": "Volume en pourcentage (0 à 100), uniquement pour l'action « volume ».",
+                },
+            },
+            "required": ["action"],
+        },
+    },
+]
+
+CONSIGNE_SPOTIFY = """
+
+Tu contrôles Spotify avec les outils spotify_*. Pour simplement ouvrir Spotify sans \
+lancer de musique, utilise ouvrir_application. Après une action musicale réussie, \
+confirme en quelques mots seulement, par exemple « C'est parti. » ou « Voilà. »."""
+
+MAX_REPRISES = 5  # limite des pause_turn consécutifs (recherche web longue)
+
+MESSAGE_REFUS = "Désolé, je ne peux pas vous aider sur ce point."
+
+JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet",
+        "août", "septembre", "octobre", "novembre", "décembre"]
+
+
+def _date_en_francais(d: datetime) -> str:
+    # Indépendant de la langue configurée dans Windows, contrairement à strftime("%A").
+    return f"{JOURS[d.weekday()]} {d.day} {MOIS[d.month - 1]} {d.year}, {d:%H:%M}"
+
+
+class Cerveau:
+    def __init__(self, camera: Camera, modele: str, effort: str, ville: str = "",
+                 spotify: Spotify | None = None):
+        self.client = anthropic.Anthropic()
+        self.camera = camera
+        self.modele = modele
+        self.effort = effort
+        self.ville = ville
+        self.spotify = spotify
+        self.applications = Applications()
+        self.blagues = Blagues()
+        self.arret_demande = False  # passe à True via l'outil eteindre_vision
+        # Actions à faire après que Vision a parlé (couper le son, verrouiller...),
+        # sinon sa confirmation ne s'entendrait pas.
+        self.apres_reponse: list = []
+        # Recherche web exécutée par les serveurs d'Anthropic : rien à coder côté PC.
+        recherche_web = {"type": "web_search_20260209", "name": "web_search", "max_uses": 3}
+        if ville:
+            recherche_web["user_location"] = {"type": "approximate", "city": ville}
+        self.outils = [*OUTILS, *(OUTILS_SPOTIFY if spotify else []), recherche_web]
+        self.systeme = SYSTEME + (CONSIGNE_SPOTIFY if spotify else "")
+        # L'historique ne fait que s'allonger : on n'y modifie jamais un tour passé.
+        self.messages: list = []
+
+    def repondre(self, texte: str) -> str:
+        self.messages.append({"role": "user", "content": texte})
+        reprises = 0
+        while True:
+            reponse = self.client.beta.messages.create(
+                model=self.modele,
+                max_tokens=16000,
+                system=self.systeme,
+                tools=self.outils,
+                messages=self.messages,
+                output_config={"effort": self.effort},
+                cache_control={"type": "ephemeral"},
+                # Si Claude refuse à tort, la requête est rejouée sur un autre modèle.
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",
+            )
+            # On renvoie le contenu complet (dont les blocs de réflexion), pas seulement le texte.
+            self.messages.append({"role": "assistant", "content": reponse.content})
+            for bloc in reponse.content:
+                if bloc.type == "server_tool_use" and bloc.name == "web_search":
+                    print(f"  [recherche web] {bloc.input.get('query', '')}")
+
+            if reponse.stop_reason == "refusal":
+                return MESSAGE_REFUS
+            if reponse.stop_reason == "pause_turn":
+                # La recherche web a mis le tour en pause : on renvoie tel quel pour
+                # que Claude reprenne là où il s'est arrêté.
+                reprises += 1
+                if reprises > MAX_REPRISES:
+                    return "Ma recherche prend trop de temps, pouvez-vous reformuler ?"
+                continue
+            if reponse.stop_reason != "tool_use":
+                return "".join(b.text for b in reponse.content if b.type == "text").strip()
+
+            resultats = [self._executer(b) for b in reponse.content if b.type == "tool_use"]
+            self.messages.append({"role": "user", "content": resultats})
+
+    def executer_actions_differees(self) -> None:
+        """À appeler une fois la réponse prononcée."""
+        actions, self.apres_reponse = self.apres_reponse, []
+        for action in actions:
+            try:
+                action()
+            except Exception as erreur:
+                print(f"  [action différée] échec : {erreur}")
+
+    def _executer(self, appel) -> dict:
+        print(f"  [outil] {appel.name}")
+        try:
+            if appel.name == "regarder_camera":
+                contenu = [
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "image/jpeg",
+                            "data": self.camera.photo_base64(),
+                        },
+                    }
+                ]
+            elif appel.name == "date_heure":
+                contenu = _date_en_francais(datetime.now())
+            elif appel.name == "meteo":
+                ville = appel.input.get("ville") or self.ville
+                if not ville:
+                    raise ValueError(
+                        "Aucune ville par défaut n'est configurée : demande à l'utilisateur "
+                        "de quelle ville il s'agit."
+                    )
+                contenu = json.dumps(
+                    meteo(ville, appel.input.get("jours", 3)), ensure_ascii=False
+                )
+            elif appel.name == "spotify_jouer" and self.spotify:
+                contenu = self.spotify.jouer(appel.input["recherche"], appel.input.get("type", "morceau"))
+            elif appel.name == "spotify_controle" and self.spotify:
+                contenu = self.spotify.controler(appel.input["action"], appel.input.get("niveau"))
+            elif appel.name == "ouvrir_application":
+                contenu = f"{self.applications.ouvrir(appel.input['nom'])} a été ouvert."
+            elif appel.name == "capture_ecran":
+                contenu = f"Capture enregistrée : {pc.capture_ecran().name}"
+            elif appel.name == "ouvrir_site":
+                nom_site = pc.ouvrir_site(appel.input["nom"], appel.input.get("adresse"))
+                contenu = f"Site ouvert : {nom_site}"
+            elif appel.name == "volume_pc":
+                action = appel.input["action"]
+                if action == "muet":
+                    self.apres_reponse.append(pc.couper_son)
+                    contenu = "Le son sera coupé juste après ta réponse."
+                elif action == "etat":
+                    contenu = pc.etat_volume()
+                else:
+                    contenu = pc.regler_volume(action, appel.input.get("niveau"))
+            elif appel.name == "calculer":
+                contenu = infos.calculer(appel.input["expression"])
+            elif appel.name == "definir":
+                contenu = infos.definir(appel.input["terme"])
+            elif appel.name == "raconter_blague":
+                contenu = self.blagues.raconter()
+            elif appel.name == "verrouiller_pc":
+                self.apres_reponse.append(pc.verrouiller)
+                contenu = "Le PC sera verrouillé juste après ta réponse."
+            elif appel.name == "eteindre_vision":
+                self.arret_demande = True
+                contenu = "Vision s'arrêtera après ta réponse : dis au revoir en une phrase courte."
+            else:
+                raise ValueError(f"Outil inconnu : {appel.name}")
+        except Exception as erreur:
+            return {
+                "type": "tool_result",
+                "tool_use_id": appel.id,
+                "content": str(erreur),
+                "is_error": True,
+            }
+        return {"type": "tool_result", "tool_use_id": appel.id, "content": contenu}
