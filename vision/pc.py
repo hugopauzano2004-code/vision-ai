@@ -1,13 +1,16 @@
 """Contrôle du PC : capture d'écran, sites web et recherches, volume, verrouillage."""
 
+import base64
 import ctypes
+import io
 import json
+import math
 import webbrowser
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote_plus, urlparse
 
-from PIL import ImageGrab
+from PIL import Image, ImageGrab
 from pycaw.pycaw import AudioUtilities
 
 from vision.applications import normaliser
@@ -15,6 +18,9 @@ from vision.applications import normaliser
 NOM_DOSSIER_CAPTURES = "Captures Vision"
 CSIDL_BUREAU = 0x10
 FICHIER_SITES = Path(__file__).resolve().parent.parent / "sites.json"
+# Résolution maximale des images lues par Claude (grand côté, nombre de pixels).
+COTE_MAX_ANALYSE = 2576
+PIXELS_MAX_ANALYSE = 3_750_000
 PAS_VOLUME = 10  # points de pourcentage pour « monte / baisse le volume »
 MOTEURS_RECHERCHE = {
     "google": ("Google", "https://www.google.com/search?q="),
@@ -38,6 +44,31 @@ def capture_ecran() -> Path:
     fichier = dossier / f"Capture {datetime.now():%Y-%m-%d %Hh%M %S}s.png"
     ImageGrab.grab(all_screens=True).save(fichier)
     return fichier
+
+
+def capture_pour_analyse() -> list[str]:
+    """Capture tous les écrans et renvoie des JPEG en base64, sans rien écrire sur le disque.
+
+    Un bureau très large (plusieurs écrans, écran ultra-large) est découpé en bandes
+    verticales : réduit d'un bloc, son texte deviendrait illisible. Chaque bande est
+    ramenée à la résolution maximale que Claude exploite ; au-delà, elle serait
+    redimensionnée côté serveur et coûterait plus cher pour rien.
+    """
+    ecran = ImageGrab.grab(all_screens=True).convert("RGB")
+    nb_bandes = math.ceil(ecran.width / COTE_MAX_ANALYSE)
+    images = []
+    for i in range(nb_bandes):
+        bande = ecran.crop((ecran.width * i // nb_bandes, 0,
+                            ecran.width * (i + 1) // nb_bandes, ecran.height))
+        echelle = min(1.0, COTE_MAX_ANALYSE / max(bande.size),
+                      (PIXELS_MAX_ANALYSE / (bande.width * bande.height)) ** 0.5)
+        if echelle < 1:
+            bande = bande.resize((int(bande.width * echelle), int(bande.height * echelle)),
+                                 Image.Resampling.LANCZOS)
+        tampon = io.BytesIO()
+        bande.save(tampon, format="JPEG", quality=85)
+        images.append(base64.standard_b64encode(tampon.getvalue()).decode("ascii"))
+    return images
 
 
 def ouvrir_site(nom: str, adresse: str | None = None) -> str:

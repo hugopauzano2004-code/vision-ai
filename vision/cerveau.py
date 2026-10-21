@@ -45,6 +45,13 @@ avec le nom renvoyé par l'outil, par exemple « J'ouvre Discord. ». Si elle es
 introuvable, dis-le clairement, par exemple « Je ne trouve pas l'application Photoshop \
 sur votre PC. », et propose les applications au nom proche s'il y en a.
 
+Tu peux voir l'écran du PC avec regarder_ecran, mais uniquement quand l'utilisateur te \
+le demande explicitement dans son message (« regarde mon écran », « tu vois cette \
+erreur ? », « explique-moi ce qu'il y a à l'écran ») : jamais de ta propre initiative, \
+même si cela t'aiderait. Explique alors ce que tu vois en quelques phrases simples, sans \
+lire de longs messages techniques mot pour mot : pour une erreur, sa cause probable et \
+quoi faire. La capture n'est pas enregistrée ; pour garder une image, c'est capture_ecran.
+
 Pour les commandes du PC, confirme l'action en une phrase très courte, sans détails \
 techniques ni chemin de fichier : « Capture d'écran enregistrée. », « J'ouvre YouTube. », \
 « Volume à soixante pour cent. », « Je coupe le son. », « Son rétabli. », « PC verrouillé. ».
@@ -119,6 +126,14 @@ OUTILS = [
         "description": (
             "Prend une photo avec la webcam de l'utilisateur et te la montre. "
             "À utiliser pour toute question sur ce qui est visible devant la caméra."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "regarder_ecran",
+        "description": (
+            "Capture l'écran du PC (tous les écrans) et te le montre, sans rien enregistrer. "
+            "Seulement si l'utilisateur demande explicitement que tu regardes son écran."
         ),
         "input_schema": {"type": "object", "properties": {}},
     },
@@ -538,6 +553,7 @@ class Cerveau:
         self.rappels = Rappels()
         self.annonces_faites: list[str] = []  # à signaler à Claude au prochain message
         self.arret_demande = False  # passe à True via l'outil eteindre_vision
+        self.ecran_regarde = False
         # Actions à faire après que Vision a parlé (couper le son, verrouiller...),
         # sinon sa confirmation ne s'entendrait pas.
         self.apres_reponse: list = []
@@ -591,6 +607,7 @@ class Cerveau:
     def repondre(self, texte: str) -> str:
         self.messages.append({"role": "user", "content": self._preparer_message(texte)})
         self.confirmables, self.a_confirmer = self.a_confirmer, set()
+        self.ecran_regarde = False  # une seule capture d'écran par demande
         reprises = 0
         while True:
             reponse = self.client.beta.messages.create(
@@ -665,6 +682,20 @@ class Cerveau:
                         },
                     }
                 ]
+            elif appel.name == "regarder_ecran":
+                if self.ecran_regarde:
+                    raise PermissionError("L'écran a déjà été capturé pour cette demande.")
+                self.ecran_regarde = True
+                images = pc.capture_pour_analyse()
+                contenu = [
+                    {"type": "image",
+                     "source": {"type": "base64", "media_type": "image/jpeg", "data": image}}
+                    for image in images
+                ]
+                if len(images) > 1:
+                    contenu.append({"type": "text", "text": (
+                        f"Le bureau est découpé en {len(images)} bandes verticales, de gauche "
+                        "à droite, pour garder le texte lisible.")})
             elif appel.name == "date_heure":
                 contenu = date_en_francais(datetime.now())
             elif appel.name == "meteo":
