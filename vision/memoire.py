@@ -3,12 +3,12 @@
 Le fichier est personnel (exclu de Git) et modifiable à la main tant que Vision est fermé.
 """
 
-import json
-import os
 import re
 import unicodedata
 from datetime import date
 from pathlib import Path
+
+from vision.stockage import ListeJSON
 
 FICHIER_MEMOIRE = Path(__file__).resolve().parent.parent / "memoire.json"
 CATEGORIES = ["préférence", "projet", "personne", "autre"]
@@ -29,22 +29,11 @@ def _mots(texte: str) -> set[str]:
     return {m for m in re.findall(r"[a-z0-9]+", sans_accents) if len(m) > 2 and m not in MOTS_VIDES}
 
 
-class Memoire:
-    def __init__(self, fichier: Path = FICHIER_MEMOIRE):
-        self.fichier = fichier
-        self.souvenirs: list[dict] = []
-        if fichier.exists():
-            self.souvenirs = json.loads(fichier.read_text(encoding="utf-8"))["souvenirs"]
+class Memoire(ListeJSON):
+    cle = "souvenirs"
 
-    def _enregistrer(self) -> None:
-        # Écriture dans un fichier temporaire puis remplacement : un arrêt brutal de
-        # Vision (raccourci clavier) ne peut pas laisser un memoire.json à moitié écrit.
-        temporaire = self.fichier.with_suffix(".tmp")
-        temporaire.write_text(
-            json.dumps({"souvenirs": self.souvenirs}, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        os.replace(temporaire, self.fichier)
+    def __init__(self, fichier: Path = FICHIER_MEMOIRE):
+        super().__init__(fichier)
 
     def ajouter(self, texte: str, categorie: str = "autre") -> dict:
         texte = texte.strip()
@@ -52,32 +41,19 @@ class Memoire:
             raise ValueError("Le souvenir est vide.")
         if categorie not in CATEGORIES:
             categorie = "autre"
-        souvenir = {
-            "id": max((s["id"] for s in self.souvenirs), default=0) + 1,
-            "texte": texte,
-            "date": date.today().isoformat(),
-            "categorie": categorie,
-        }
-        self.souvenirs.append(souvenir)
-        self._enregistrer()
-        return souvenir
+        return self._ajouter(texte=texte, date=date.today().isoformat(), categorie=categorie)
 
     def oublier(self, ids: list[int]) -> list[dict]:
-        oublies = [s for s in self.souvenirs if s["id"] in ids]
-        if not oublies:
-            raise LookupError("Aucun souvenir ne correspond à ces numéros.")
-        self.souvenirs = [s for s in self.souvenirs if s["id"] not in ids]
-        self._enregistrer()
-        return oublies
+        return self._retirer(ids)
 
     def pertinents(self, question: str) -> list[dict]:
         """Tous les souvenirs s'il y en a peu, sinon ceux qui partagent le plus de mots
         avec la question (les plus récents d'abord à égalité), dans l'ordre d'ajout."""
-        if len(self.souvenirs) <= MAX_SOUVENIRS_CONTEXTE:
-            return list(self.souvenirs)
+        if len(self.elements) <= MAX_SOUVENIRS_CONTEXTE:
+            return list(self.elements)
         mots_question = _mots(question)
         classes = sorted(
-            self.souvenirs,
+            self.elements,
             key=lambda s: (len(mots_question & _mots(s["texte"])), s["id"]),
             reverse=True,
         )

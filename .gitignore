@@ -12,7 +12,8 @@ __pycache__/
 .spotify_cache
 derniere_photo.jpg
 memoire.json
-memoire.tmp
+notes.json
+*.tmp
 Captures Vision/
 vision.log
 *.log

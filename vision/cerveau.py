@@ -13,6 +13,7 @@ from vision.camera import Camera
 from vision.memoire import CATEGORIES, Memoire, formater
 from vision.meteo import meteo
 from vision.minuteurs import Minuteurs
+from vision.notes import Notes
 from vision.spotify import Spotify
 
 SYSTEME = """\
@@ -73,13 +74,23 @@ préfère le thé au café. »), puis confirme en quelques mots : « C'est noté
 rien de toi-même sans qu'on te le demande. Pour « qu'est-ce que tu sais sur moi ? », \
 utilise lister_souvenirs et résume-les naturellement, sans lire les numéros ni les dates. \
 Pour « oublie que... », utilise oublier_souvenir avec les numéros des souvenirs \
-concernés ; si plusieurs souvenirs peuvent correspondre et que la demande est ambiguë, \
-demande lequel avant d'effacer. Les souvenirs placés entre balises <souvenirs> au début \
-de certains messages de l'utilisateur ont été ajoutés automatiquement, pas écrits par \
-lui ; la dernière version reçue fait foi, complétée par ce que tu as enregistré ou \
-effacé depuis. Ils servent à \
-personnaliser tes réponses : utilise-les naturellement quand ils sont utiles, sans \
-rappeler à chaque fois que tu t'en souviens.
+concernés. Les souvenirs placés entre balises <souvenirs> au début de certains messages \
+de l'utilisateur ont été ajoutés automatiquement, pas écrits par lui ; la dernière \
+version reçue fait foi, complétée par ce que tu as enregistré ou effacé depuis. Ils \
+servent à personnaliser tes réponses : utilise-les naturellement quand ils sont utiles, \
+sans rappeler à chaque fois que tu t'en souviens.
+
+Les notes sont distinctes de ta mémoire : « note que... », « prends note de... » vont \
+dans les notes avec l'outil noter, en gardant les mots de l'utilisateur (« Appeler le \
+dentiste. »). Confirme par « C'est noté. ». Pour relire ou lister les notes, utilise \
+lister_notes et lis-les simplement, sans les numéros, en ne citant la date que si elle \
+est utile ou demandée.
+
+Effacer un souvenir, une note ou un rappel est définitif : l'outil refuse la première \
+fois et te demande d'obtenir la confirmation de l'utilisateur. Dis alors en une phrase \
+ce qui sera effacé et demande s'il confirme ; s'il accepte dans son message suivant, \
+rappelle l'outil avec exactement les mêmes numéros. S'il refuse ou hésite, n'efface rien. \
+Si la demande peut viser plusieurs éléments, demande d'abord lequel.
 
 Pour un minuteur (« mets un minuteur de dix minutes »), utilise programmer_minuteur avec \
 la durée convertie en secondes ; pour une alarme à une heure précise aujourd'hui ou \
@@ -295,12 +306,43 @@ OUTILS = [
     },
     {
         "name": "oublier_souvenir",
-        "description": "Efface définitivement un ou plusieurs souvenirs, désignés par leur numéro.",
+        "description": (
+            "Efface définitivement un ou plusieurs souvenirs, désignés par leur numéro. "
+            "Demande la confirmation de l'utilisateur."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "numeros": {"type": "array", "items": {"type": "integer"}},
             },
+            "required": ["numeros"],
+        },
+    },
+    {
+        "name": "noter",
+        "description": "Enregistre une note datée (« note que je dois appeler le dentiste »).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "texte": {"type": "string", "description": "La note, ex. « Appeler le dentiste. »."},
+            },
+            "required": ["texte"],
+        },
+    },
+    {
+        "name": "lister_notes",
+        "description": "Renvoie toutes les notes, avec leur numéro et leur date, pour les relire.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "supprimer_note",
+        "description": (
+            "Supprime définitivement une ou plusieurs notes, désignées par leur numéro. "
+            "Demande la confirmation de l'utilisateur."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"numeros": {"type": "array", "items": {"type": "integer"}}},
             "required": ["numeros"],
         },
     },
@@ -421,6 +463,16 @@ MAX_REPRISES = 5  # limite des pause_turn consécutifs (recherche web longue)
 
 MESSAGE_REFUS = "Désolé, je ne peux pas vous aider sur ce point."
 
+# Outils qui effacent des données : exécutés seulement si l'utilisateur a confirmé dans
+# un message postérieur à la première tentative (voir Cerveau._autorise).
+OUTILS_SENSIBLES = {"oublier_souvenir", "supprimer_note"}
+MESSAGE_CONFIRMATION = (
+    "Rien n'a été effacé : cette suppression est définitive et demande la confirmation de "
+    "l'utilisateur. Dis-lui en une phrase ce qui sera effacé et demande-lui s'il confirme. "
+    "S'il accepte dans son prochain message, rappelle cet outil avec exactement les mêmes "
+    "paramètres."
+)
+
 JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet",
         "août", "septembre", "octobre", "novembre", "décembre"]
@@ -444,6 +496,7 @@ class Cerveau:
         self.blagues = Blagues()
         self.memoire = Memoire()
         self.minuteurs = Minuteurs()
+        self.notes = Notes()
         self.annonces_faites: list[str] = []  # à signaler à Claude au prochain message
         self.arret_demande = False  # passe à True via l'outil eteindre_vision
         # Actions à faire après que Vision a parlé (couper le son, verrouiller...),
@@ -458,6 +511,10 @@ class Cerveau:
         # L'historique ne fait que s'allonger : on n'y modifie jamais un tour passé.
         self.messages: list = []
         self.souvenirs_transmis = ""  # dernier bloc <souvenirs> joint à un message
+        # Suppressions demandées pendant le tour en cours, et celles du tour précédent,
+        # que le message actuel de l'utilisateur peut avoir confirmées.
+        self.a_confirmer: set[str] = set()
+        self.confirmables: set[str] = set()
 
     def echeance_atteinte(self) -> bool:
         """Un minuteur ou une alarme doit-il être annoncé ? (appelé très souvent)"""
@@ -487,6 +544,7 @@ class Cerveau:
 
     def repondre(self, texte: str) -> str:
         self.messages.append({"role": "user", "content": self._preparer_message(texte)})
+        self.confirmables, self.a_confirmer = self.a_confirmer, set()
         reprises = 0
         while True:
             reponse = self.client.beta.messages.create(
@@ -531,8 +589,24 @@ class Cerveau:
             except Exception as erreur:
                 print(f"  [action différée] échec : {erreur}")
 
+    def _autorise(self, appel) -> bool:
+        """Une suppression n'est faite qu'au deuxième appel identique, dans un tour
+        ultérieur : entre les deux, l'utilisateur a forcément eu la parole."""
+        if appel.name not in OUTILS_SENSIBLES:
+            return True
+        parametres = {k: sorted(v) if isinstance(v, list) else v for k, v in appel.input.items()}
+        cle = json.dumps([appel.name, parametres], sort_keys=True)
+        if cle in self.confirmables:
+            self.confirmables.discard(cle)
+            return True
+        self.a_confirmer.add(cle)
+        return False
+
     def _executer(self, appel) -> dict:
         print(f"  [outil] {appel.name}")
+        if not self._autorise(appel):
+            print("  [confirmation demandée]")
+            return {"type": "tool_result", "tool_use_id": appel.id, "content": MESSAGE_CONFIRMATION}
         try:
             if appel.name == "regarder_camera":
                 contenu = [
@@ -593,10 +667,16 @@ class Cerveau:
                 souvenir = self.memoire.ajouter(appel.input["texte"], appel.input.get("categorie", "autre"))
                 contenu = f"Souvenir numéro {souvenir['id']} enregistré."
             elif appel.name == "lister_souvenirs":
-                contenu = formater(self.memoire.souvenirs) or "Aucun souvenir enregistré pour l'instant."
+                contenu = formater(self.memoire.elements) or "Aucun souvenir enregistré pour l'instant."
             elif appel.name == "oublier_souvenir":
                 oublies = self.memoire.oublier(appel.input["numeros"])
                 contenu = "Souvenirs effacés :\n" + formater(oublies)
+            elif appel.name == "noter":
+                contenu = self.notes.noter(appel.input["texte"])
+            elif appel.name == "lister_notes":
+                contenu = self.notes.lister()
+            elif appel.name == "supprimer_note":
+                contenu = self.notes.supprimer(appel.input["numeros"])
             elif appel.name == "programmer_minuteur":
                 contenu = self.minuteurs.minuteur(appel.input["secondes"], appel.input.get("libelle", ""))
             elif appel.name == "programmer_alarme":
