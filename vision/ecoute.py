@@ -3,6 +3,8 @@
 import collections
 import queue
 import re
+import threading
+import time
 import unicodedata
 from collections.abc import Callable
 
@@ -18,7 +20,7 @@ DUREE_MIN = 0.5  # en dessous, on considère que c'est un bruit
 # Avec de la musique en fond, le son ne s'arrête jamais : on coupe alors des blocs
 # de cette durée pour ne pas attendre trop longtemps avant de transcrire.
 DUREE_MAX = 10.0
-BLOCS_VERIFICATION = int(0.5 / DUREE_BLOC)  # échéances (minuteurs...) vérifiées toutes les 0,5 s
+BLOCS_VERIFICATION = int(0.5 / DUREE_BLOC)  # demande d'arrêt vérifiée toutes les 0,5 s
 
 # Transcriptions approximatives du mot d'éveil par Whisper (sans accents ni
 # ponctuation). La liste est volontairement fermée : « vision » est un mot courant,
@@ -37,6 +39,17 @@ class Oreille:
         self._file: queue.Queue[np.ndarray] = queue.Queue()
         self._en_pause = False
         self.seuil = 0.01
+        self._flux = None
+
+    def _recevoir(self, bloc, _frames, _temps, _statut):
+        if not self._en_pause:
+            self._file.put(bloc[:, 0].copy())
+
+    def demarrer(self) -> None:
+        # Un flux neuf à chaque démarrage : la fenêtre peut couper puis rouvrir le micro
+        # (bascule texte / voix) sans recharger Whisper.
+        self._vider()
+        self._en_pause = False
         self._flux = sd.InputStream(
             samplerate=TAUX,
             channels=1,
@@ -44,18 +57,14 @@ class Oreille:
             blocksize=TAILLE_BLOC,
             callback=self._recevoir,
         )
-
-    def _recevoir(self, bloc, _frames, _temps, _statut):
-        if not self._en_pause:
-            self._file.put(bloc[:, 0].copy())
-
-    def demarrer(self) -> None:
         self._flux.start()
         self.seuil = self._calibrer()
 
     def arreter(self) -> None:
-        self._flux.stop()
-        self._flux.close()
+        if self._flux is not None:
+            self._flux.stop()
+            self._flux.close()
+            self._flux = None
 
     def _calibrer(self, duree: float = 1.5) -> float:
         """Mesure le bruit ambiant pour fixer le seuil de détection de la voix."""
@@ -74,18 +83,26 @@ class Oreille:
         while not self._file.empty():
             self._file.get_nowait()
 
-    def attendre_phrase(self, interrompre: Callable[[], bool] | None = None) -> np.ndarray | None:
+    def attendre_phrase(self, interrompre: Callable[[], bool] | None = None,
+                        au_debut: Callable[[], None] | None = None) -> np.ndarray | None:
         """Bloque jusqu'à ce qu'une phrase complète ait été prononcée.
 
         Tant que personne ne parle, `interrompre` est consultée toutes les demi-secondes :
-        si elle renvoie True, on rend la main (None), par exemple pour faire sonner un minuteur.
+        si elle renvoie True, on rend la main (None), par exemple pour couper le micro.
+        `au_debut` est appelée quand une voix commence à être captée.
         """
         while True:
             # On garde 0,3 s avant le début détecté pour ne pas couper la première syllabe.
             avant = collections.deque(maxlen=10)
             blocs_attendus = 0
             while True:
-                bloc = self._file.get()
+                try:
+                    # Avec un délai : micro en pause, il n'arrive plus rien.
+                    bloc = self._file.get(timeout=0.5)
+                except queue.Empty:
+                    if interrompre and interrompre():
+                        return None
+                    continue
                 if _rms(bloc) > self.seuil:
                     break
                 avant.append(bloc)
@@ -93,6 +110,8 @@ class Oreille:
                 if interrompre and blocs_attendus % BLOCS_VERIFICATION == 0 and interrompre():
                     return None
 
+            if au_debut:
+                au_debut()
             phrase = [*avant, bloc]
             silence = 0.0
             while silence < SILENCE_FIN and len(phrase) * DUREE_BLOC < DUREE_MAX:
@@ -145,3 +164,96 @@ def extraire_commande(texte: str, mot_eveil: str) -> str | None:
         if mot not in INTERJECTIONS:
             return None
     return None
+
+
+class EcouteVocale:
+    """Le micro, dans son propre fil : attend le mot d'éveil et dépose les phrases
+    entendues dans le cœur (vision.moteur.Moteur), comme un message tapé au clavier.
+
+    Utilisée telle quelle par le terminal vocal et par la fenêtre (bascule texte / voix).
+    """
+
+    def __init__(self, moteur, publier: Callable[[str, object], None], mot_eveil: str,
+                 modele: str, device: str, compute_type: str):
+        self.moteur = moteur
+        self.publier = publier
+        self.mot_eveil = mot_eveil
+        self._parametres = (modele, device, compute_type)
+        self.oreille: Oreille | None = None  # Whisper n'est chargé qu'une fois
+        self.actif = False
+        self._fil: threading.Thread | None = None
+
+    def demarrer(self, saluer: bool = False, message_pret: str = "") -> None:
+        if self.actif:
+            return
+        self.actif = True
+        self._fil = threading.Thread(target=self._boucle, args=(saluer, message_pret),
+                                     daemon=True, name="ecoute")
+        self._fil.start()
+
+    def arreter(self) -> None:
+        """Coupe le micro (au plus une demi-seconde plus tard)."""
+        self.actif = False
+
+    def _continuer(self) -> bool:
+        return self.actif and not self.moteur.termine.is_set()
+
+    def _attendre(self, fait) -> None:
+        while not fait.wait(0.2) and self._continuer():
+            pass
+
+    def _boucle(self, saluer: bool, message_pret: str) -> None:
+        try:
+            if self.oreille is None:
+                self.publier("info", f"Chargement de Whisper ({self._parametres[0]})...")
+                self.oreille = Oreille(*self._parametres)
+            self.publier("info", "Calibrage du micro, restez silencieux une seconde...")
+            self.oreille.demarrer()
+        except Exception as erreur:
+            self.actif = False
+            self.publier("info", f"  [micro] impossible de démarrer l'écoute : {erreur}")
+            self.publier("micro", False)
+            return
+        oreille = self.oreille
+        self.moteur.avant_parole, self.moteur.apres_parole = oreille.pause, oreille.reprendre
+        self.moteur.ecoute_active = True
+        self.publier("micro", True)
+        try:
+            if message_pret:
+                self.publier("info", message_pret)
+            if saluer:
+                self._attendre(self.moteur.dire("Bonjour, je suis prêt."))
+                self._attendre(self.moteur.faire_bilan())
+            self._ecouter(oreille)
+        finally:
+            self.moteur.ecoute_active = False
+            self.moteur.avant_parole = self.moteur.apres_parole = lambda: None
+            oreille.arreter()
+            self.publier("micro", False)
+
+    def _ecouter(self, oreille: Oreille) -> None:
+        while self._continuer():
+            audio = oreille.attendre_phrase(
+                interrompre=lambda: not self._continuer(),
+                au_debut=lambda: self.publier("etat", "ecoute"),
+            )
+            if audio is None:
+                return
+            segments = oreille.transcrire(audio)
+            texte = " ".join(segments)
+            if not texte:
+                self.publier("etat", "veille")
+                continue
+            if time.monotonic() < self.moteur.ecoute_libre_jusqua:
+                commande = texte
+            else:
+                commande = chercher_commande(segments, self.mot_eveil)
+                if commande is None:
+                    self.publier("info", f"  (ignoré) {texte}")
+                    self.publier("etat", "veille")
+                    continue
+            self.moteur.ecoute_libre_jusqua = 0.0
+            # Pendant que Vision réfléchit et répond, ce qu'on dit n'est pas écouté.
+            oreille.pause()
+            self._attendre(self.moteur.demander(commande) if commande else self.moteur.reveiller())
+            oreille.reprendre()

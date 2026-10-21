@@ -6,6 +6,10 @@ besoin et vous répond à voix haute.
 ## Fonctionnement
 
 ```
+terminal texte ─┐
+terminal vocal ─┼──► moteur.py (le cœur, un seul fil) ──► événements ──► terminal ou fenêtre
+fenêtre --gui ──┘      file de demandes : texte tapé, phrase entendue, clic Oui / Non
+
 micro ──► ecoute.py ──► « Vision » détecté ? ──► cerveau.py (Claude) ──► voix.py ──► haut-parleurs
           (faster-whisper,                            │
            en local)                                  ├─ outil regarder_camera ──► camera.py (webcam)
@@ -21,13 +25,15 @@ micro ──► ecoute.py ──► « Vision » détecté ? ──► cerveau.p
                                                       ├─ recherche web (serveurs Anthropic)
                                                       └─ outil date_heure
 
-minuteurs, alarmes et rappels échus ──► sonnerie + annonce (main.py), même au milieu d'une conversation
+minuteurs, alarmes et rappels échus ──► alerte (moteur.py), même au milieu d'une conversation
 ```
 
 | Fichier | Rôle |
 |---|---|
-| `main.py` | Boucle principale (mode vocal ou `--texte`) |
-| `vision/ecoute.py` | Écoute du micro, découpage en phrases, transcription, mot d'éveil |
+| `main.py` | Point d'entrée : terminal vocal (par défaut), `--texte` ou `--gui` |
+| `vision/moteur.py` | Le cœur commun aux trois interfaces : demandes, Claude, voix, alertes, confirmations |
+| `vision/interface.py` | La fenêtre (`--gui`, CustomTkinter) et l'icône de la barre système (pystray) |
+| `vision/ecoute.py` | Écoute du micro dans son propre fil, découpage en phrases, transcription, mot d'éveil |
 | `vision/cerveau.py` | Dialogue avec Claude, personnalité (prompt système), outils |
 | `vision/camera.py` | Photo à la demande (la webcam n'est allumée que le temps de la photo) |
 | `vision/meteo.py` | Météo actuelle et prévisions (Open-Meteo, gratuit, sans clé) |
@@ -140,7 +146,30 @@ copy .env.example .env          # puis remplissez-le
 .\.venv\Scripts\python.exe main.py            # mode vocal
 .\.venv\Scripts\python.exe main.py --texte    # au clavier (réponses lues à voix haute)
 .\.venv\Scripts\python.exe main.py --texte --muet
+.\.venv\Scripts\python.exe main.py --gui      # fenêtre, micro ouvert
+.\.venv\Scripts\python.exe main.py --gui --texte --muet   # fenêtre, sans micro ni voix au départ
 ```
+
+### La fenêtre (`--gui`)
+
+| Élément | Rôle |
+|---|---|
+| Orbe animé | Bleu : en veille ; vert : écoute ; violet : réflexion ; orange : parole |
+| Historique | Vos messages, les réponses de Vision, les alertes (aussi en bandeau en haut) |
+| Zone de saisie | Écrire à Vision (Entrée ou « Envoyer »), même micro ouvert |
+| Texte / Voix | Coupe ou ouvre le micro, sans recharger Whisper |
+| Muet | Vision affiche ses réponses sans les lire ; les alertes sonnent toujours |
+| Stop parole | Coupe la phrase en cours ; Vision reste à l'écoute |
+| Minuteurs, alarmes et rappels | Décompte en direct des échéances actives |
+| Oui / Non | N'apparaissent que lorsque Vision demande une confirmation ; équivalent à dire ou taper « oui » / « non » |
+
+La croix réduit Vision dans la barre système (icône près de l'horloge) sans l'arrêter ;
+clic droit sur l'icône pour l'afficher ou quitter. La fenêtre ne se fige jamais : Claude,
+la voix et le micro tournent dans leurs propres fils et lui envoient leurs messages par une
+file. Aucun clic ne déclenche d'action sensible, et rien n'écoute sur le réseau.
+
+Le raccourci du Bureau lance toujours le mode vocal sans fenêtre ; pour la fenêtre, lancez
+`pythonw main.py --gui` (ou ajoutez `--gui` à la cible du raccourci).
 
 ### Lancer Vision sans terminal
 
@@ -293,5 +322,5 @@ Quand Vision vous pose une question (« Vous confirmez ? »), répondez directem
 ## Pistes pour la suite
 
 - Nouveaux outils dans `cerveau.py` : domotique, fermer des applis, rappels récurrents...
-- Interruption de Vision pendant qu'il parle.
+- Interruption de Vision à la voix pendant qu'il parle (dans la fenêtre : bouton « Stop parole »).
 - Minuteurs et alarmes qui survivent à un redémarrage.

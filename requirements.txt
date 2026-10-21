@@ -10,3 +10,5 @@ python-dotenv==1.2.3
 spotipy==2.26.0
 pillow==12.3.0
 pycaw==20260927
+customtkinter==6.0.0
+pystray==0.19.5

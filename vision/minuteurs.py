@@ -61,6 +61,11 @@ class Minuteurs:
                 lignes.append(f"[{e['id']}] alarme{libelle} le {e['fin']:%d/%m à %H:%M}")
         return "\n".join(lignes)
 
+    def en_cours(self) -> list[dict]:
+        """Copie des minuteurs et alarmes actifs, pour l'affichage."""
+        with self._verrou:
+            return [dict(e) for e in self._liste]
+
     def annuler(self, ids: list[int]) -> str:
         with self._verrou:
             annules = [e for e in self._liste if e["id"] in ids]
