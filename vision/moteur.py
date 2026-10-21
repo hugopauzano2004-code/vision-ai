@@ -11,7 +11,7 @@ interfaces ne font que déposer des demandes et afficher les événements publi�
     alerte        un minuteur, une alarme ou un rappel arrivé à échéance
     info          un message de service (chargement, phrase ignorée...)
     confirmation  True quand une suppression attend le « oui » de l'utilisateur
-    micro         True / False quand l'écoute vocale s'ouvre ou se ferme (vision.ecoute)
+    ecoute        état du micro (vision.ecoute) : "chargement", "ouvert", "ferme" ou "erreur"
     fin           Vision s'arrête
 
 Les minuteurs, alarmes et rappels actifs se lisent à tout moment avec `agenda()`.

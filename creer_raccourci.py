@@ -1,8 +1,10 @@
 """Crée le raccourci « Vision » sur le Bureau (lancement sans console).
 
     python creer_raccourci.py                # raccourci sur le Bureau
-    python creer_raccourci.py --demarrage    # et lancement automatique avec Windows
+    python creer_raccourci.py --demarrage    # et lancement avec Windows (réduit dans la barre système)
     python creer_raccourci.py --sans-demarrage  # retire le lancement automatique
+
+Le lancement avec Windows est le même que `main.py --installer-demarrage` (vision/demarrage.py).
 """
 
 import argparse
@@ -10,6 +12,8 @@ import subprocess
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
+
+from vision import demarrage
 
 DOSSIER = Path(__file__).resolve().parent
 ICONE = DOSSIER / "vision.ico"
@@ -71,10 +75,9 @@ def main() -> None:
     dessiner_icone()
     print(f"Raccourci créé : {creer_raccourci('Desktop')}")
     if args.demarrage:
-        print(f"Lancement avec Windows activé : {creer_raccourci('Startup')}")
+        print(f"Lancement avec Windows activé : {demarrage.installer()}")
     if args.sans_demarrage:
-        demarrage = Path(_powershell("[Environment]::GetFolderPath('Startup')")) / "Vision.lnk"
-        demarrage.unlink(missing_ok=True)
+        demarrage.retirer()
         print("Lancement avec Windows désactivé.")
 
 

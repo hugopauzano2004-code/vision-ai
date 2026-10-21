@@ -1,5 +1,5 @@
-"""Outils Windows pour le lancement sans console : instance unique, boîtes de message,
-notifications et raccourci clavier global."""
+"""Outils Windows pour le lancement sans console : instance unique (et rappel de la
+fenêtre existante), boîtes de message, notifications et raccourci clavier global."""
 
 import ctypes
 import os
@@ -13,6 +13,15 @@ _user32 = ctypes.WinDLL("user32")
 ERREUR_DEJA_EXISTANT = 183
 ICONE_ERREUR = 0x10
 ICONE_INFO = 0x40
+
+# Deuxième instance → première : « montre ta fenêtre », puis l'accusé de réception.
+EVENEMENT_AFFICHER = "VisionAssistant.Afficher"
+EVENEMENT_AFFICHE = "VisionAssistant.Affiche"
+EVENT_MODIFY_STATE = 0x0002
+SYNCHRONIZE = 0x00100000
+INFINI = 0xFFFFFFFF
+ATTENTE_OK = 0
+ASFW_TOUS = -1
 
 WM_HOTKEY = 0x0312
 MOD_NOREPEAT = 0x4000
@@ -44,6 +53,43 @@ def verrouiller_instance_unique(nom: str = "VisionAssistant") -> int | None:
     if ctypes.get_last_error() == ERREUR_DEJA_EXISTANT:
         return None
     return verrou
+
+
+def ecouter_demandes_affichage(action: Callable[[], None]) -> bool:
+    """Instance déjà lancée : appelle `action` (depuis un autre fil) chaque fois qu'une
+    deuxième instance demande à voir la fenêtre. Deux événements Windows nommés, locaux
+    à la session : aucun port réseau. Renvoie False si les événements n'ont pu être créés."""
+    _kernel32.CreateEventW.restype = ctypes.c_void_p
+    demande = _kernel32.CreateEventW(None, False, False, EVENEMENT_AFFICHER)
+    accuse = _kernel32.CreateEventW(None, False, False, EVENEMENT_AFFICHE)
+    if not demande or not accuse:
+        return False
+
+    def boucle() -> None:
+        while _kernel32.WaitForSingleObject(ctypes.c_void_p(demande), INFINI) == ATTENTE_OK:
+            action()
+            _kernel32.SetEvent(ctypes.c_void_p(accuse))
+
+    threading.Thread(target=boucle, daemon=True, name="demandes-affichage").start()
+    return True
+
+
+def demander_affichage(delai: float = 3.0) -> bool:
+    """Deuxième instance : demande à la première de montrer sa fenêtre. Renvoie True si
+    elle a répondu (une fenêtre Vision existe), False sinon (Vision lancé sans fenêtre)."""
+    _kernel32.OpenEventW.restype = ctypes.c_void_p
+    demande = _kernel32.OpenEventW(EVENT_MODIFY_STATE, False, EVENEMENT_AFFICHER)
+    accuse = _kernel32.OpenEventW(SYNCHRONIZE, False, EVENEMENT_AFFICHE)
+    if not demande or not accuse:
+        return False
+    # Windows ne laisse passer une fenêtre au premier plan que si le processus actif
+    # l'y autorise : c'est nous, qui venons d'être lancés par l'utilisateur.
+    _user32.AllowSetForegroundWindow(ASFW_TOUS)
+    _kernel32.SetEvent(ctypes.c_void_p(demande))
+    reponse = _kernel32.WaitForSingleObject(ctypes.c_void_p(accuse), int(delai * 1000))
+    for poignee in (demande, accuse):
+        _kernel32.CloseHandle(ctypes.c_void_p(poignee))
+    return reponse == ATTENTE_OK
 
 
 def afficher_message(texte: str, erreur: bool = False) -> None:

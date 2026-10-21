@@ -54,7 +54,9 @@ minuteurs, alarmes et rappels échus ──► alerte (moteur.py), même au mili
 | `vision/minuteurs.py` | Minuteurs et alarmes de la session |
 | `vision/stockage.py` | Listes numérotées en JSON, communes aux souvenirs, notes et rappels |
 | `vision/dates.py` | Dates, heures et durées écrites comme on les dit |
-| `vision/systeme.py` | Lancement sans console : instance unique, fenêtres de message |
+| `vision/systeme.py` | Lancement sans console : instance unique (et rappel de la fenêtre existante), fenêtres de message |
+| `vision/demarrage.py` | Lancement avec Windows : raccourci dans le dossier Démarrage, créé ou retiré sur demande |
+| `vision/journal.py` | `vision.log` sans console : horodaté, avec rotation |
 | `creer_raccourci.py` | Crée le raccourci du Bureau (et du démarrage de Windows) |
 | `vision/voix.py` | Synthèse vocale : voix neuronale Rémy (edge-tts), voix Windows Paul en secours hors ligne |
 | `tester_voix.py` | Écouter et comparer des voix avant d'en choisir une |
@@ -180,8 +182,42 @@ Le raccourci du Bureau lance toujours le mode vocal sans fenêtre ; pour la fen�
 ```
 
 Double-cliquez sur le raccourci : Vision démarre en arrière-plan (environ 7 s) et dit
-« Bonjour, je suis prêt ». Les messages sont dans `vision.log` ; en cas d'erreur au
-démarrage, une fenêtre vous prévient. Un seul Vision peut tourner à la fois.
+« Bonjour, je suis prêt ». Les messages sont dans `vision.log` (horodatés ; au-delà de
+1 Mo, le fichier devient `vision.log.1`, et les trois plus récents sont gardés) ; en cas
+d'erreur au démarrage, une fenêtre vous prévient.
+
+Un seul Vision peut tourner à la fois. Relancer Vision alors qu'il tourne déjà avec sa
+fenêtre (même cachée) ramène simplement cette fenêtre au premier plan.
+
+### Lancer Vision avec Windows
+
+Vision démarre alors directement réduit dans la barre système (fenêtre cachée, micro
+ouvert) : clic sur l'icône pour l'afficher. Ce n'est **jamais** activé tout seul.
+
+| Pour | Faire |
+|---|---|
+| Activer | `.\.venv\Scripts\python.exe main.py --installer-demarrage`, ou cocher « Lancer avec Windows » dans le menu de l'icône |
+| Désactiver | `.\.venv\Scripts\python.exe main.py --retirer-demarrage`, ou décocher « Lancer avec Windows » |
+| Vérifier | La case du menu de l'icône reflète la présence réelle du raccourci |
+
+Concrètement, c'est un raccourci `Vision.lnk` dans votre dossier Démarrage (`Win+R`,
+`shell:startup`) qui lance `pythonw main.py --gui --demarrage` avec l'interpréteur du
+`.venv` : pas de droits administrateur, pas de tâche planifiée, pas de service. Le
+supprimer à la main a le même effet que le désactiver. `--demarrage` peut aussi être
+utilisé seul pour lancer Vision réduit.
+
+Au démarrage de Windows, le micro peut ne pas être encore prêt : Vision réessaie de
+l'ouvrir six fois, toutes les cinq secondes, puis affiche « Micro indisponible » (il suffit
+ensuite de repasser en mode Voix). L'icône de la barre système indique l'état par une
+pastille, et son infobulle dit si le micro est ouvert :
+
+| Pastille | État |
+|---|---|
+| Aucune | Micro fermé (mode Texte) |
+| Grise | Chargement de Whisper ou ouverture du micro |
+| Verte | Micro ouvert, à l'écoute |
+| Orange | Muet (Vision ne lit pas ses réponses) |
+| Rouge | Micro indisponible |
 
 ### Arrêter Vision
 

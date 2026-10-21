@@ -20,11 +20,12 @@ import customtkinter as ctk
 import pystray
 from PIL import Image, ImageDraw
 
-from vision import config
+from vision import config, demarrage
 from vision.cerveau import Cerveau
 from vision.dates import heure_en_mots, jour_en_mots
 from vision.ecoute import EcouteVocale
 from vision.moteur import Moteur
+from vision.systeme import ecouter_demandes_affichage
 from vision.voix import Voix
 
 FICHIER_ICONE = Path(__file__).resolve().parent.parent / "vision.ico"
@@ -43,9 +44,14 @@ ETATS = {  # libellé, couleur de l'orbe
     "ecoute": ("Écoute…", "#36d39a"),
     "reflexion": ("Réflexion…", "#a46bff"),
     "parole": ("Parole…", "#ffb44d"),
+    "chargement": ("Chargement…", "#8b93a7"),
 }
+# Pastille de l'icône de la barre système (sans pastille : micro fermé)
+COULEURS_BARRE = {"chargement": "#8b93a7", "ouvert": "#36d39a", "muet": "#ffb44d",
+                  "erreur": "#ff5c5c"}
 # Pulsation de l'orbe : amplitude (px) et vitesse (rad/s)
-PULSATIONS = {"veille": (3, 1.2), "ecoute": (9, 5.0), "reflexion": (3, 2.5), "parole": (11, 8.0)}
+PULSATIONS = {"veille": (3, 1.2), "ecoute": (9, 5.0), "reflexion": (3, 2.5), "parole": (11, 8.0),
+              "chargement": (4, 3.0)}
 
 
 def _melanger(couleur: str, fond: str, part: float) -> str:
@@ -69,13 +75,25 @@ class Orbe(ctk.CTkCanvas):
         self._coeur = self.create_oval(0, 0, 0, 0, outline="")
         self._reflet = self.create_oval(0, 0, 0, 0, outline="")
         self._arc = self.create_arc(0, 0, 0, 0, style="arc", width=4, extent=100)
+        self._actif = True
         self._animer()
+
+    def suspendre(self) -> None:
+        """Fenêtre cachée : plus aucune image calculée."""
+        self._actif = False
+
+    def reprendre(self) -> None:
+        if not self._actif:
+            self._actif = True
+            self._animer()
 
     def _cercle(self, element, rayon: float) -> None:
         c = self.TAILLE / 2
         self.coords(element, c - rayon, c - rayon, c + rayon, c + rayon)
 
     def _animer(self) -> None:
+        if not self._actif:
+            return
         t = time.monotonic()
         couleur = ETATS[self.etat][1]
         amplitude, vitesse = PULSATIONS[self.etat]
@@ -99,17 +117,23 @@ class Orbe(ctk.CTkCanvas):
 
 
 class FenetreVision(ctk.CTk):
-    def __init__(self, cerveau: Cerveau, voix: Voix | None, vocal: bool, muet: bool):
+    def __init__(self, cerveau: Cerveau, voix: Voix | None, vocal: bool, muet: bool,
+                 cachee: bool = False):
         super().__init__()
+        if cachee:  # --demarrage : directement dans la barre système, sans clignotement
+            self.withdraw()
         self.evenements: queue.Queue = queue.Queue()
         self.moteur = Moteur(cerveau, voix, self._publier, muet=muet)
         self.ecoute = EcouteVocale(self.moteur, self._publier, config.MOT_EVEIL,
                                    config.WHISPER_MODELE, config.WHISPER_DEVICE,
                                    config.WHISPER_COMPUTE)
         self._fermee = False
-        self._deja_masquee = False
+        self._deja_masquee = cachee
         self._agenda_affiche = None
         self._bandeau_id = None
+        self.etat_ecoute = "ferme"  # chargement, ouvert, ferme ou erreur
+        self.etat_coeur = "veille"
+        self._etat_barre = None
 
         self.title("Vision")
         self.geometry("1000x660")
@@ -119,8 +143,14 @@ class FenetreVision(ctk.CTk):
             # CustomTkinter impose son icône peu après l'ouverture : on passe après lui.
             self.after(300, lambda: self.iconbitmap(str(FICHIER_ICONE)))
         self._construire(muet)
+        if cachee:
+            self.orbe.suspendre()
         self.protocol("WM_DELETE_WINDOW", self.masquer)
         self.icone = self._creer_icone_barre()
+        self._actualiser_barre()
+        # Une deuxième instance lancée (raccourci, menu Démarrer...) ramène cette fenêtre.
+        ecouter_demandes_affichage(lambda: self._publier("barre", "afficher"))
+        print("Fenêtre prête" + (", réduite dans la barre système." if cachee else "."))
 
         threading.Thread(target=self.moteur.boucle, daemon=True, name="coeur").start()
         if vocal:
@@ -203,20 +233,51 @@ class FenetreVision(ctk.CTk):
         self.champ.focus_set()
 
     def _creer_icone_barre(self) -> pystray.Icon:
-        if FICHIER_ICONE.exists():
-            image = Image.open(FICHIER_ICONE)
-        else:
-            image = Image.new("RGBA", (64, 64))
-            ImageDraw.Draw(image).ellipse((8, 8, 56, 56), fill=ETATS["veille"][1])
+        self._images_barre = _images_barre()
         # Les clics sur l'icône arrivent dans le fil de pystray : ils passent par la file.
+        # L'état de la case « Lancer avec Windows » est relu à chaque ouverture du menu :
+        # il reflète toujours la présence réelle du raccourci.
         menu = pystray.Menu(
             pystray.MenuItem("Afficher Vision", lambda: self._publier("barre", "afficher"),
                              default=True),
+            pystray.MenuItem("Lancer avec Windows", lambda: self._publier("barre", "demarrage"),
+                             checked=lambda _: demarrage.est_installe()),
+            pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quitter Vision", lambda: self._publier("barre", "quitter")),
         )
-        icone = pystray.Icon("Vision", image, "Vision", menu)
+        icone = pystray.Icon("Vision", self._images_barre["ferme"], "Vision", menu)
         icone.run_detached()
         return icone
+
+    def _actualiser_barre(self) -> None:
+        """Icône et infobulle de la barre système selon l'état du micro et de la voix."""
+        if self.etat_ecoute in ("erreur", "chargement"):
+            etat = self.etat_ecoute
+        elif self.moteur.muet:
+            etat = "muet"
+        else:
+            etat = "ouvert" if self.etat_ecoute == "ouvert" else "ferme"
+        micro = {"chargement": "micro en cours d'ouverture", "ouvert": "micro ouvert, à l'écoute",
+                 "ferme": "micro fermé", "erreur": "micro indisponible"}[self.etat_ecoute]
+        infobulle = f"Vision : {micro}" + (" ; muet" if self.moteur.muet else "")
+        if (etat, infobulle) != self._etat_barre:
+            self._etat_barre = (etat, infobulle)
+            self.icone.icon = self._images_barre[etat]
+            self.icone.title = infobulle
+
+    def _basculer_demarrage(self) -> None:
+        """Interrupteur « Lancer avec Windows » du menu de l'icône (demande explicite)."""
+        try:
+            if demarrage.est_installe():
+                demarrage.retirer()
+                self._ecrire(None, "Vision ne se lancera plus avec Windows.", "info")
+            else:
+                demarrage.installer()
+                self._ecrire(None, "Vision se lancera avec Windows, réduit dans la barre "
+                                   "système.", "info")
+        except OSError as erreur:
+            self._ecrire(None, f"Lancement avec Windows : échec ({erreur}).", "info")
+        self.icone.update_menu()
 
     # --- Événements (fil de la fenêtre uniquement) ------------------------------------
 
@@ -237,11 +298,8 @@ class FenetreVision(ctk.CTk):
 
     def _traiter(self, genre: str, contenu) -> None:
         if genre == "etat":
-            self.orbe.etat = contenu
-            libelle = ETATS[contenu][0]
-            if contenu == "veille" and self.ecoute.actif:
-                libelle = f"En veille, dites « {config.MOT_EVEIL.capitalize()} »"
-            self.libelle_etat.configure(text=libelle)
+            self.etat_coeur = contenu
+            self._actualiser_etat()
         elif genre == "vous":
             self._ecrire("Vous", contenu, "nom_vous")
         elif genre == "vision":
@@ -256,12 +314,29 @@ class FenetreVision(ctk.CTk):
                 self.barre_confirmation.grid(row=2, column=0, sticky="ew", pady=(8, 0))
             else:
                 self.barre_confirmation.grid_remove()
-        elif genre == "micro":
-            self.mode.set("Voix" if contenu else "Texte")
+        elif genre == "ecoute":
+            self.etat_ecoute = contenu
+            self.mode.set("Voix" if contenu in ("chargement", "ouvert") else "Texte")
+            self._actualiser_etat()
+            self._actualiser_barre()
         elif genre == "barre":
-            self.afficher() if contenu == "afficher" else self.quitter()
+            {"afficher": self.afficher, "quitter": self.quitter,
+             "demarrage": self._basculer_demarrage}[contenu]()
         elif genre == "fin":
             self._fermer()
+
+    def _actualiser_etat(self) -> None:
+        """Orbe et libellé : l'état du cœur, ou « chargement » tant que le micro s'ouvre."""
+        etat = self.etat_coeur
+        if etat == "veille" and self.etat_ecoute == "chargement":
+            etat = "chargement"
+        self.orbe.etat = etat
+        libelle = ETATS[etat][0]
+        if etat == "veille" and self.etat_ecoute == "ouvert":
+            libelle = f"En veille, dites « {config.MOT_EVEIL.capitalize()} »"
+        elif etat == "veille" and self.etat_ecoute == "erreur":
+            libelle = "Micro indisponible"
+        self.libelle_etat.configure(text=libelle)
 
     def _ecrire(self, nom: str | None, texte: str, etiquette: str) -> None:
         self.historique.configure(state="normal")
@@ -343,10 +418,12 @@ class FenetreVision(ctk.CTk):
         self.moteur.muet = bool(self.interrupteur_muet.get()) or self.moteur.voix is None
         if self.moteur.muet:
             self.moteur.interrompre_parole()
+        self._actualiser_barre()
 
     def masquer(self) -> None:
         """La croix réduit Vision dans la barre système, sans l'arrêter."""
         self.withdraw()
+        self.orbe.suspendre()  # aucune image calculée tant que la fenêtre est cachée
         if not self._deja_masquee:
             self._deja_masquee = True
             self._ecrire(None, "Vision continue en arrière-plan : icône près de l'horloge, "
@@ -354,7 +431,12 @@ class FenetreVision(ctk.CTk):
 
     def afficher(self) -> None:
         self.deiconify()
+        self.orbe.reprendre()
         self.lift()
+        # Passage bref au premier plan absolu : sinon Windows se contente parfois de
+        # faire clignoter le bouton de la barre des tâches.
+        self.attributes("-topmost", True)
+        self.after(300, lambda: self.attributes("-topmost", False))
         self.focus_force()
 
     def quitter(self) -> None:
@@ -370,6 +452,22 @@ class FenetreVision(ctk.CTk):
         self.destroy()
 
 
-def lancer_interface(cerveau: Cerveau, voix: Voix | None, vocal: bool, muet: bool) -> None:
+def _images_barre() -> dict[str, Image.Image]:
+    """Icône de la barre système pour chaque état : celle de Vision et une pastille."""
+    if FICHIER_ICONE.exists():
+        base = Image.open(FICHIER_ICONE).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+    else:
+        base = Image.new("RGBA", (64, 64))
+        ImageDraw.Draw(base).ellipse((4, 4, 60, 60), fill=ETATS["veille"][1])
+    images = {"ferme": base}
+    for etat, couleur in COULEURS_BARRE.items():
+        image = base.copy()
+        ImageDraw.Draw(image).ellipse((36, 36, 63, 63), fill=couleur, outline="#000000", width=3)
+        images[etat] = image
+    return images
+
+
+def lancer_interface(cerveau: Cerveau, voix: Voix | None, vocal: bool, muet: bool,
+                     cachee: bool = False) -> None:
     ctk.set_appearance_mode("dark")
-    FenetreVision(cerveau, voix, vocal, muet).mainloop()
+    FenetreVision(cerveau, voix, vocal, muet, cachee).mainloop()

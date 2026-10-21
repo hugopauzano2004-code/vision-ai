@@ -21,6 +21,8 @@ DUREE_MIN = 0.5  # en dessous, on considère que c'est un bruit
 # de cette durée pour ne pas attendre trop longtemps avant de transcrire.
 DUREE_MAX = 10.0
 BLOCS_VERIFICATION = int(0.5 / DUREE_BLOC)  # demande d'arrêt vérifiée toutes les 0,5 s
+TENTATIVES_MICRO = 6  # au démarrage de Windows, le micro peut mettre du temps à apparaître
+DELAI_TENTATIVE = 5.0  # secondes entre deux tentatives
 
 # Transcriptions approximatives du mot d'éveil par Whisper (sans accents ni
 # ponctuation). La liste est volontairement fermée : « vision » est un mot courant,
@@ -68,7 +70,13 @@ class Oreille:
 
     def _calibrer(self, duree: float = 1.5) -> float:
         """Mesure le bruit ambiant pour fixer le seuil de détection de la voix."""
-        niveaux = [_rms(self._file.get()) for _ in range(int(duree / DUREE_BLOC))]
+        try:
+            # Avec un délai : au démarrage de Windows, un micro peut s'ouvrir sans
+            # encore envoyer de son ; on ne doit pas l'attendre indéfiniment.
+            niveaux = [_rms(self._file.get(timeout=2)) for _ in range(int(duree / DUREE_BLOC))]
+        except queue.Empty:
+            self.arreter()
+            raise RuntimeError("le micro ne transmet aucun son") from None
         return max(float(np.percentile(niveaux, 90)) * 3, 0.008)
 
     def pause(self) -> None:
@@ -202,22 +210,51 @@ class EcouteVocale:
         while not fait.wait(0.2) and self._continuer():
             pass
 
+    def _patienter(self, secondes: float) -> bool:
+        """Attend, sauf si l'écoute est coupée entre-temps ; renvoie False dans ce cas."""
+        fin = time.monotonic() + secondes
+        while time.monotonic() < fin:
+            if not self._continuer():
+                return False
+            time.sleep(0.2)
+        return True
+
+    def _preparer(self) -> bool:
+        """Charge Whisper et ouvre le micro, en réessayant : au démarrage de Windows, le
+        micro (ou le réseau, pour un premier téléchargement de Whisper) n'est pas toujours
+        prêt. Ne lève jamais : renvoie False après la dernière tentative."""
+        self.publier("ecoute", "chargement")
+        for tentative in range(1, TENTATIVES_MICRO + 1):
+            try:
+                if self.oreille is None:
+                    self.publier("info", f"Chargement de Whisper ({self._parametres[0]})...")
+                    self.oreille = Oreille(*self._parametres)
+                self.publier("info", "Calibrage du micro, restez silencieux une seconde...")
+                self.oreille.demarrer()
+                return True
+            except Exception as erreur:
+                self.publier("info", f"  [micro] tentative {tentative}/{TENTATIVES_MICRO} "
+                                     f"échouée : {erreur}")
+                if tentative < TENTATIVES_MICRO and not self._patienter(DELAI_TENTATIVE):
+                    self.publier("ecoute", "ferme")  # coupé volontairement entre-temps
+                    return False
+        self.actif = False
+        self.publier("info", "  [micro] impossible d'ouvrir le micro : vérifiez qu'il est "
+                             "branché, puis repassez en mode Voix.")
+        self.publier("ecoute", "erreur")
+        return False
+
     def _boucle(self, saluer: bool, message_pret: str) -> None:
-        try:
-            if self.oreille is None:
-                self.publier("info", f"Chargement de Whisper ({self._parametres[0]})...")
-                self.oreille = Oreille(*self._parametres)
-            self.publier("info", "Calibrage du micro, restez silencieux une seconde...")
-            self.oreille.demarrer()
-        except Exception as erreur:
-            self.actif = False
-            self.publier("info", f"  [micro] impossible de démarrer l'écoute : {erreur}")
-            self.publier("micro", False)
+        if not self._preparer():
+            return
+        if not self._continuer():  # coupé pendant le chargement
+            self.oreille.arreter()
+            self.publier("ecoute", "ferme")
             return
         oreille = self.oreille
         self.moteur.avant_parole, self.moteur.apres_parole = oreille.pause, oreille.reprendre
         self.moteur.ecoute_active = True
-        self.publier("micro", True)
+        self.publier("ecoute", "ouvert")
         try:
             if message_pret:
                 self.publier("info", message_pret)
@@ -229,7 +266,7 @@ class EcouteVocale:
             self.moteur.ecoute_active = False
             self.moteur.avant_parole = self.moteur.apres_parole = lambda: None
             oreille.arreter()
-            self.publier("micro", False)
+            self.publier("ecoute", "ferme")
 
     def _ecouter(self, oreille: Oreille) -> None:
         while self._continuer():

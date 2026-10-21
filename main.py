@@ -4,6 +4,8 @@
     python main.py --texte  # mode clavier, pratique pour tester sans micro
     python main.py --gui    # fenêtre (ajoutez --texte pour démarrer sans le micro)
     pythonw main.py         # mode vocal sans console (raccourci du Bureau)
+    python main.py --installer-demarrage   # lancer Vision avec Windows, réduit dans la barre système
+    python main.py --retirer-demarrage
 
 Les trois interfaces s'appuient sur le même cœur, vision/moteur.py.
 """
@@ -19,14 +21,17 @@ FICHIER_JOURNAL = DOSSIER / "vision.log"
 # vont dans vision.log. À faire avant les autres imports, dont certains écrivent déjà.
 SANS_CONSOLE = sys.stdout is None
 if SANS_CONSOLE:
-    sys.stdout = sys.stderr = open(FICHIER_JOURNAL, "w", encoding="utf-8", buffering=1)
+    from vision.journal import journaliser_dans  # horodaté, avec rotation
+
+    journaliser_dans(FICHIER_JOURNAL)
+    print(f"--- Démarrage de Vision : {' '.join(sys.argv[1:]) or '(mode vocal)'}")
 # .env, derniere_photo.jpg... sont cherchés à côté de main.py, d'où qu'on le lance.
 os.chdir(DOSSIER)
 
 import argparse  # noqa: E402
 import threading  # noqa: E402
 
-from vision import config  # noqa: E402
+from vision import config, demarrage  # noqa: E402
 from vision.camera import Camera  # noqa: E402
 from vision.cerveau import Cerveau  # noqa: E402
 from vision.ecoute import EcouteVocale  # noqa: E402
@@ -34,6 +39,7 @@ from vision.moteur import MESSAGE_AU_REVOIR, Moteur  # noqa: E402
 from vision.spotify import Spotify  # noqa: E402
 from vision.systeme import (  # noqa: E402
     afficher_message,
+    demander_affichage,
     surveiller_raccourci,
     verrouiller_instance_unique,
 )
@@ -130,13 +136,37 @@ def main() -> None:
     parser.add_argument("--muet", action="store_true",
                         help="en mode texte, ne pas lire les réponses (avec --gui : « Muet » coché)")
     parser.add_argument("--gui", action="store_true", help="ouvrir la fenêtre de Vision")
+    parser.add_argument("--demarrage", action="store_true",
+                        help="fenêtre cachée, Vision réduit dans la barre système (implique --gui)")
+    parser.add_argument("--installer-demarrage", action="store_true",
+                        help="lancer Vision avec Windows (raccourci dans le dossier Démarrage)")
+    parser.add_argument("--retirer-demarrage", action="store_true",
+                        help="ne plus lancer Vision avec Windows")
     args = parser.parse_args()
+    args.gui = args.gui or args.demarrage
+
+    if args.installer_demarrage or args.retirer_demarrage:
+        if args.installer_demarrage:
+            message = f"Vision se lancera avec Windows, réduit dans la barre système.\n({demarrage.installer()})"
+        else:
+            message = ("Vision ne se lancera plus avec Windows." if demarrage.retirer()
+                       else "Le lancement avec Windows n'était pas activé.")
+        if SANS_CONSOLE:
+            afficher_message(message)
+        else:
+            print(message)
+        return
 
     # Le verrou doit rester en mémoire tant que Vision tourne.
     verrou = None
     if args.gui or not args.texte:
         verrou = verrouiller_instance_unique()
         if verrou is None:
+            # Une fenêtre Vision existe déjà : on la ramène au premier plan, sans en
+            # ouvrir une deuxième.
+            if demander_affichage():
+                print("Vision est déjà lancé : sa fenêtre a été ramenée au premier plan.")
+                return
             message = (
                 "Vision est déjà lancé. Pour l'arrêter : dites « Vision, éteins-toi » "
                 f"ou appuyez sur {config.RACCOURCI_ARRET.upper()}."
@@ -167,7 +197,8 @@ def main() -> None:
     if args.gui:
         from vision.interface import lancer_interface  # CustomTkinter, seulement pour --gui
 
-        lancer_interface(cerveau, voix, vocal=not args.texte, muet=args.muet)
+        lancer_interface(cerveau, voix, vocal=not args.texte, muet=args.muet,
+                         cachee=args.demarrage)
         return
 
     affichage = AffichageTerminal(vocal=not args.texte)
