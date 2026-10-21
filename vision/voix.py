@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import winsound
 
 import comtypes.client
 import edge_tts
@@ -19,8 +20,15 @@ def sonner(repetitions: int = 3) -> None:
     t = np.arange(int(TAUX_EDGE * 0.12)) / TAUX_EDGE
     bip = 0.3 * np.sin(2 * np.pi * 880 * t) * np.hanning(t.size)  # sans clic au début et à la fin
     court, long = np.zeros(int(TAUX_EDGE * 0.08)), np.zeros(int(TAUX_EDGE * 0.4))
-    sd.play(np.tile(np.concatenate([bip, court, bip, long]), repetitions).astype(np.float32), TAUX_EDGE)
-    sd.wait()
+    try:
+        sd.play(np.tile(np.concatenate([bip, court, bip, long]), repetitions).astype(np.float32),
+                TAUX_EDGE)
+        sd.wait()
+    except Exception as erreur:
+        # Pas de sortie audio utilisable (casque débranché pendant l'utilisation...) :
+        # le son d'alerte de Windows passe par un autre chemin.
+        print(f"  [sonnerie] lecture impossible ({erreur!r}), bip Windows.")
+        winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
 
 
 class Voix:

@@ -33,12 +33,13 @@ from vision.cerveau import Cerveau  # noqa: E402
 from vision.spotify import Spotify  # noqa: E402
 from vision.systeme import (  # noqa: E402
     afficher_message,
+    notifier,
     surveiller_raccourci,
     verrouiller_instance_unique,
 )
 from vision.voix import Voix, sonner  # noqa: E402
 
-DELAI_COMMANDE = 8.0  # secondes pour parler après un « Vision » seul
+DELAI_COMMANDE = 8.0  # secondes pour parler après un « Vision » seul ou une question de Vision
 MOTS_QUITTER = {"quitter", "quit", "exit", "stop"}  # à taper seuls en mode texte
 MESSAGE_AU_REVOIR = "À bientôt !"
 
@@ -78,13 +79,27 @@ def demander(cerveau: Cerveau, texte: str) -> str:
         return "Une erreur est survenue côté serveur."
 
 
-def annoncer(cerveau: Cerveau, voix: Voix | None) -> None:
-    """Fait sonner et annonce les minuteurs, alarmes et rappels arrivés à échéance."""
-    for texte in cerveau.annonces_dues():
-        print(f"\n[annonce] Vision : {texte}")
-        sonner()  # même en --muet : sans sonnerie, un minuteur passerait inaperçu
-        if voix:
+def alerter(texte: str, voix: Voix | None) -> None:
+    """Minuteur, alarme ou rappel : identique dans les deux modes. L'alerte s'affiche,
+    sonne et part en notification Windows avant d'être lue : elle reste visible et
+    audible même sans synthèse vocale (--muet, service de voix en panne, son coupé...)."""
+    print(f"\n[ALERTE] Vision : {texte}", flush=True)
+    try:
+        notifier("Vision", texte)
+    except OSError as erreur:
+        print(f"  [notification] impossible : {erreur}")
+    sonner()
+    if voix:
+        try:
             voix.dire(texte)
+        except Exception as erreur:
+            print(f"  [voix] annonce non lue : {erreur!r}")
+
+
+def annoncer(cerveau: Cerveau, voix: Voix | None) -> None:
+    """Alerte pour chaque minuteur, alarme ou rappel arrivé à échéance."""
+    for texte in cerveau.annonces_dues():
+        alerter(texte, voix)
 
 
 def mode_texte(cerveau: Cerveau, voix: Voix | None) -> None:
@@ -122,6 +137,10 @@ def mode_texte(cerveau: Cerveau, voix: Voix | None) -> None:
                 if cerveau.echeance_atteinte():
                     annoncer(cerveau, voix)
                     print("\nVous : ", end="", flush=True)
+        # Une échéance passée pendant une longue réponse est annoncée avant de traiter le
+        # message suivant, même si celui-ci était déjà tapé.
+        if cerveau.echeance_atteinte():
+            annoncer(cerveau, voix)
         if ligne is None:
             raise EOFError
         texte = ligne.strip()
@@ -170,6 +189,12 @@ def mode_vocal(cerveau: Cerveau, voix: Voix) -> None:
                 oreille.reprendre()
                 continue
             segments = oreille.transcrire(audio)
+            # Comme au clavier : une échéance passée pendant que l'on parlait est
+            # annoncée avant de traiter la phrase.
+            if cerveau.echeance_atteinte():
+                oreille.pause()
+                annoncer(cerveau, voix)
+                oreille.reprendre()
             texte = " ".join(segments)
             if not texte:
                 continue
@@ -190,10 +215,16 @@ def mode_vocal(cerveau: Cerveau, voix: Voix) -> None:
 
             print(f"Vous : {commande}")
             oreille.pause()
-            parler(demander(cerveau, commande))
+            reponse = demander(cerveau, commande)
+            parler(reponse)
             cerveau.executer_actions_differees()
             if cerveau.arret_demande:
                 return
+            if reponse.rstrip().endswith("?"):
+                # Vision attend une réponse (« Vous confirmez ? », « À quelle heure ? ») :
+                # comme au clavier, on peut répondre directement, sans redire « Vision ».
+                print("  (répondez directement, sans dire « Vision »)")
+                ecoute_active_jusqua = time.monotonic() + DELAI_COMMANDE
     finally:
         oreille.arreter()
 
