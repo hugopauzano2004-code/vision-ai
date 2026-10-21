@@ -14,6 +14,7 @@ micro ──► ecoute.py ──► « Vision » détecté ? ──► cerveau.p
                                                       ├─ outil ouvrir_application ──► applications.py
                                                       ├─ outils capture, sites, volume, verrouillage ──► pc.py
                                                       ├─ outil raconter_blague ──► blagues.py (blagues.json)
+                                                      ├─ outils memoriser, lister/oublier_souvenir ──► memoire.py (memoire.json)
                                                       ├─ recherche web (serveurs Anthropic)
                                                       └─ outil date_heure
 ```
@@ -34,6 +35,8 @@ micro ──► ecoute.py ──► « Vision » détecté ? ──► cerveau.p
 | `sites.json` | Sites web connus (nom prononcé → adresse), modifiable à la main |
 | `vision/blagues.py` | Blague au hasard, sans répéter les dernières racontées |
 | `blagues.json` | La liste des blagues, modifiable à la main |
+| `vision/memoire.py` | Mémoire à long terme : « souviens-toi que... », « qu'est-ce que tu sais sur moi ? », « oublie... » |
+| `memoire.json` | Vos souvenirs (personnel, exclu de Git), créé au premier souvenir |
 | `vision/systeme.py` | Lancement sans console : instance unique, fenêtres de message |
 | `creer_raccourci.py` | Crée le raccourci du Bureau (et du démarrage de Windows) |
 | `vision/voix.py` | Synthèse vocale : voix neuronale Rémy (edge-tts), voix Windows Paul en secours hors ligne |
@@ -59,7 +62,7 @@ dans `C:\Users\<vous>\vision-ai`.
 | À copier | À ne pas copier |
 |---|---|
 | Tout le reste, dont `.env` (vos clés et réglages) | `.venv` : il contient des chemins propres à l'ancien PC, `installer.bat` le recrée |
-| `.spotify_cache` si vous voulez éviter de vous reconnecter à Spotify | `__pycache__`, `vision.log`, `derniere_photo.jpg` |
+| `.spotify_cache` si vous voulez éviter de vous reconnecter à Spotify, `memoire.json` pour garder vos souvenirs | `__pycache__`, `vision.log`, `derniere_photo.jpg` |
 
 `.env` et `.spotify_cache` sont des fichiers **secrets** : ne les faites pas transiter par
 un mail, un dépôt Git ou un dossier partagé. Si vous ne les copiez pas, pas de souci :

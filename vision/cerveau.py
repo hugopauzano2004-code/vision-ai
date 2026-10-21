@@ -1,5 +1,5 @@
 """Le cerveau de Vision : Claude, avec des outils pour voir, chercher, connaître
-l'heure et la météo, contrôler Spotify et ouvrir des applications."""
+l'heure et la météo, contrôler Spotify, ouvrir des applications et se souvenir."""
 
 import json
 from datetime import datetime
@@ -10,6 +10,7 @@ from vision import infos, pc
 from vision.applications import Applications
 from vision.blagues import Blagues
 from vision.camera import Camera
+from vision.memoire import CATEGORIES, Memoire, formater
 from vision.meteo import meteo
 from vision.spotify import Spotify
 
@@ -61,6 +62,21 @@ Quand on te demande une blague ou de faire rire, utilise l'outil raconter_blague
 la blague renvoyée mot pour mot, sans l'expliquer ni la commenter ; tu peux tout au plus \
 l'introduire en trois ou quatre mots. N'invente pas de blague toi-même, et rappelle \
 l'outil si on t'en demande une autre.
+
+Tu as une mémoire à long terme. Quand l'utilisateur te dit « souviens-toi que... », \
+« retiens que... » ou « n'oublie pas que... », enregistre l'information avec l'outil \
+memoriser, reformulée en une phrase claire à la troisième personne (« L'utilisateur \
+préfère le thé au café. »), puis confirme en quelques mots : « C'est noté. ». N'enregistre \
+rien de toi-même sans qu'on te le demande. Pour « qu'est-ce que tu sais sur moi ? », \
+utilise lister_souvenirs et résume-les naturellement, sans lire les numéros ni les dates. \
+Pour « oublie que... », utilise oublier_souvenir avec les numéros des souvenirs \
+concernés ; si plusieurs souvenirs peuvent correspondre et que la demande est ambiguë, \
+demande lequel avant d'effacer. Les souvenirs placés entre balises <souvenirs> au début \
+de certains messages de l'utilisateur ont été ajoutés automatiquement, pas écrits par \
+lui ; la dernière version reçue fait foi, complétée par ce que tu as enregistré ou \
+effacé depuis. Ils servent à \
+personnaliser tes réponses : utilise-les naturellement quand ils sont utiles, sans \
+rappeler à chaque fois que tu t'en souviens.
 
 La transcription vocale peut contenir des erreurs : interprète la demande au plus probable."""
 
@@ -217,6 +233,41 @@ OUTILS = [
         "input_schema": {"type": "object", "properties": {}},
     },
     {
+        "name": "memoriser",
+        "description": (
+            "Enregistre durablement un souvenir sur l'utilisateur (préférence, projet, "
+            "personne de son entourage...). Uniquement quand il te demande de te souvenir "
+            "de quelque chose."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "texte": {
+                    "type": "string",
+                    "description": "Le souvenir en une phrase autonome, ex. « L'utilisateur est allergique aux noix. ».",
+                },
+                "categorie": {"type": "string", "enum": CATEGORIES},
+            },
+            "required": ["texte", "categorie"],
+        },
+    },
+    {
+        "name": "lister_souvenirs",
+        "description": "Renvoie tous les souvenirs enregistrés sur l'utilisateur, avec leur numéro.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "oublier_souvenir",
+        "description": "Efface définitivement un ou plusieurs souvenirs, désignés par leur numéro.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "numeros": {"type": "array", "items": {"type": "integer"}},
+            },
+            "required": ["numeros"],
+        },
+    },
+    {
         "name": "verrouiller_pc",
         "description": (
             "Verrouille la session Windows (comme Windows+L), juste après ta réponse. "
@@ -307,6 +358,7 @@ class Cerveau:
         self.spotify = spotify
         self.applications = Applications()
         self.blagues = Blagues()
+        self.memoire = Memoire()
         self.arret_demande = False  # passe à True via l'outil eteindre_vision
         # Actions à faire après que Vision a parlé (couper le son, verrouiller...),
         # sinon sa confirmation ne s'entendrait pas.
@@ -319,9 +371,21 @@ class Cerveau:
         self.systeme = SYSTEME + (CONSIGNE_SPOTIFY if spotify else "")
         # L'historique ne fait que s'allonger : on n'y modifie jamais un tour passé.
         self.messages: list = []
+        self.souvenirs_transmis = ""  # dernier bloc <souvenirs> joint à un message
+
+    def _avec_souvenirs(self, texte: str) -> str:
+        # Les souvenirs vont dans le message et non dans le prompt système : modifier
+        # celui-ci en cours de conversation invaliderait les blocs de réflexion déjà
+        # reçus. On ne les rejoint que s'ils ont changé depuis le dernier envoi.
+        souvenirs = formater(self.memoire.pertinents(texte))
+        if not souvenirs or souvenirs == self.souvenirs_transmis:
+            return texte
+        self.souvenirs_transmis = souvenirs
+        return (f"<souvenirs>\nCe que tu sais de l'utilisateur (numéro, catégorie, date "
+                f"d'enregistrement) :\n{souvenirs}\n</souvenirs>\n\n{texte}")
 
     def repondre(self, texte: str) -> str:
-        self.messages.append({"role": "user", "content": texte})
+        self.messages.append({"role": "user", "content": self._avec_souvenirs(texte)})
         reprises = 0
         while True:
             reponse = self.client.beta.messages.create(
@@ -418,6 +482,14 @@ class Cerveau:
                 contenu = infos.definir(appel.input["terme"])
             elif appel.name == "raconter_blague":
                 contenu = self.blagues.raconter()
+            elif appel.name == "memoriser":
+                souvenir = self.memoire.ajouter(appel.input["texte"], appel.input.get("categorie", "autre"))
+                contenu = f"Souvenir numéro {souvenir['id']} enregistré."
+            elif appel.name == "lister_souvenirs":
+                contenu = formater(self.memoire.souvenirs) or "Aucun souvenir enregistré pour l'instant."
+            elif appel.name == "oublier_souvenir":
+                oublies = self.memoire.oublier(appel.input["numeros"])
+                contenu = "Souvenirs effacés :\n" + formater(oublies)
             elif appel.name == "verrouiller_pc":
                 self.apres_reponse.append(pc.verrouiller)
                 contenu = "Le PC sera verrouillé juste après ta réponse."
