@@ -33,7 +33,9 @@ porte sur ce qui est visible : l'utilisateur, un objet qu'il te montre, la pièc
 Pour la météo, utilise l'outil meteo plutôt que la recherche web. Pour l'actualité, \
 les faits récents ou tout ce que tu ne sais pas avec certitude, fais une recherche web. \
 Résume ce que tu trouves en quelques phrases, sans lire d'adresses web ; ne cite tes \
-sources que si on te le demande.
+sources que si on te le demande. Si l'utilisateur veut voir les résultats lui-même \
+(« cherche des recettes de crêpes sur Google », « lance une recherche YouTube de... »), \
+utilise plutôt rechercher_dans_navigateur et confirme en quelques mots.
 
 Quand tu ouvres une application avec ouvrir_application, confirme en une phrase courte \
 avec le nom renvoyé par l'outil, par exemple « J'ouvre Discord. ». Si elle est \
@@ -177,6 +179,25 @@ OUTILS = [
                 },
             },
             "required": ["nom"],
+        },
+    },
+    {
+        "name": "rechercher_dans_navigateur",
+        "description": (
+            "Ouvre dans le navigateur la page de résultats d'une recherche sur Google, YouTube, "
+            "Wikipédia ou Google Maps, pour que l'utilisateur les consulte lui-même."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "requete": {"type": "string", "description": "Les mots à chercher."},
+                "moteur": {
+                    "type": "string",
+                    "enum": ["google", "youtube", "wikipedia", "maps"],
+                    "description": "google par défaut ; maps pour un lieu ou un itinéraire.",
+                },
+            },
+            "required": ["requete"],
         },
     },
     {
@@ -547,6 +568,10 @@ class Cerveau:
             elif appel.name == "ouvrir_site":
                 nom_site = pc.ouvrir_site(appel.input["nom"], appel.input.get("adresse"))
                 contenu = f"Site ouvert : {nom_site}"
+            elif appel.name == "rechercher_dans_navigateur":
+                contenu = pc.rechercher_dans_navigateur(
+                    appel.input["requete"], appel.input.get("moteur", "google")
+                )
             elif appel.name == "volume_pc":
                 action = appel.input["action"]
                 if action == "muet":

@@ -1,11 +1,11 @@
-"""Contrôle du PC : capture d'écran, sites web, volume, verrouillage."""
+"""Contrôle du PC : capture d'écran, sites web et recherches, volume, verrouillage."""
 
 import ctypes
 import json
 import webbrowser
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 
 from PIL import ImageGrab
 from pycaw.pycaw import AudioUtilities
@@ -16,6 +16,12 @@ NOM_DOSSIER_CAPTURES = "Captures Vision"
 CSIDL_BUREAU = 0x10
 FICHIER_SITES = Path(__file__).resolve().parent.parent / "sites.json"
 PAS_VOLUME = 10  # points de pourcentage pour « monte / baisse le volume »
+MOTEURS_RECHERCHE = {
+    "google": ("Google", "https://www.google.com/search?q="),
+    "youtube": ("YouTube", "https://www.youtube.com/results?search_query="),
+    "wikipedia": ("Wikipédia", "https://fr.wikipedia.org/w/index.php?search="),
+    "maps": ("Google Maps", "https://www.google.com/maps/search/"),
+}
 
 
 def _dossier_bureau() -> Path:
@@ -53,6 +59,17 @@ def ouvrir_site(nom: str, adresse: str | None = None) -> str:
         raise ValueError(f"Adresse refusée : « {adresse} » n'est pas une adresse web.")
     webbrowser.open(adresse)
     return nom
+
+
+def rechercher_dans_navigateur(requete: str, moteur: str = "google") -> str:
+    """Ouvre la page de résultats d'une recherche ; seuls les moteurs listés sont possibles."""
+    if moteur not in MOTEURS_RECHERCHE:
+        raise ValueError(f"Moteur inconnu : {moteur}. Possibles : {', '.join(MOTEURS_RECHERCHE)}.")
+    if not requete.strip():
+        raise ValueError("La recherche est vide.")
+    nom, adresse = MOTEURS_RECHERCHE[moteur]
+    webbrowser.open(adresse + quote_plus(requete.strip()))
+    return f"Recherche « {requete.strip()} » ouverte sur {nom}."
 
 
 def _volume_windows():
