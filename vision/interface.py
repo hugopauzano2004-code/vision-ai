@@ -229,7 +229,10 @@ class FenetreVision(ctk.CTk):
             self._ecrire("Vision", contenu, "nom_vision")
         elif genre == "alerte":
             self._ecrire("Alerte", contenu, "alerte")
-            self._montrer_bandeau(contenu)
+            self._montrer_bandeau(f"Alerte : {contenu}")
+        elif genre == "erreur_voix":  # Vision ne se tait jamais sans qu'on le voie
+            self._ecrire("Voix", contenu, "alerte")
+            self._montrer_bandeau(f"Voix muette : {contenu}")
         elif genre == "info":
             self._ecrire(None, contenu.strip(), "info")
         elif genre == "confirmation":
@@ -284,7 +287,7 @@ class FenetreVision(ctk.CTk):
         self.historique.see("end")
 
     def _montrer_bandeau(self, texte: str) -> None:
-        self.bandeau.configure(text=f"Alerte : {texte}")
+        self.bandeau.configure(text=texte)
         self.bandeau.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         if self._bandeau_id:
             self.after_cancel(self._bandeau_id)

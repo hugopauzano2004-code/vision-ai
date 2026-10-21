@@ -12,6 +12,8 @@ from pathlib import Path
 
 import comtypes.client
 
+from vision.systeme import initialiser_com, liberer_com
+
 DOSSIER = Path(__file__).resolve().parent.parent
 MAIN = DOSSIER / "main.py"
 ICONE = DOSSIER / "vision.ico"
@@ -45,16 +47,22 @@ def est_installe(dossier: Path | None = None) -> bool:
 def installer(dossier: Path | None = None) -> Path:
     """Crée (ou met à jour) le raccourci : Vision démarre réduit dans la barre système."""
     raccourci = chemin_raccourci(dossier)
-    # Objet COM de Windows : les chemins sont passés tels quels, sans passer par un
-    # interpréteur de commandes qui pourrait mal comprendre une apostrophe.
-    lien = comtypes.client.CreateObject("WScript.Shell", dynamic=True).CreateShortcut(str(raccourci))
-    lien.TargetPath = str(interpreteur_sans_console())
-    lien.Arguments = f'"{MAIN}" {ARGUMENTS}'
-    lien.WorkingDirectory = str(DOSSIER)
-    if ICONE.exists():
-        lien.IconLocation = str(ICONE)
-    lien.Description = "Vision, assistant vocal (démarrage réduit dans la barre système)"
-    lien.Save()
+    com = initialiser_com()  # utilisable depuis n'importe quel fil
+    try:
+        # Objet COM de Windows : les chemins sont passés tels quels, sans passer par un
+        # interpréteur de commandes qui pourrait mal comprendre une apostrophe.
+        lien = comtypes.client.CreateObject("WScript.Shell", dynamic=True).CreateShortcut(str(raccourci))
+        lien.TargetPath = str(interpreteur_sans_console())
+        lien.Arguments = f'"{MAIN}" {ARGUMENTS}'
+        lien.WorkingDirectory = str(DOSSIER)
+        if ICONE.exists():
+            lien.IconLocation = str(ICONE)
+        lien.Description = "Vision, assistant vocal (démarrage réduit dans la barre système)"
+        lien.Save()
+        del lien  # relâché avant de libérer COM
+    finally:
+        if com:
+            liberer_com()
     return raccourci
 
 
@@ -69,6 +77,13 @@ def retirer(dossier: Path | None = None) -> bool:
 
 def lire(raccourci: Path) -> dict:
     """Cible, arguments et dossier de travail d'un raccourci (pour vérifier)."""
-    lien = comtypes.client.CreateObject("WScript.Shell", dynamic=True).CreateShortcut(str(raccourci))
-    return {"cible": lien.TargetPath, "arguments": lien.Arguments,
-            "dossier": lien.WorkingDirectory}
+    com = initialiser_com()
+    try:
+        lien = comtypes.client.CreateObject("WScript.Shell", dynamic=True).CreateShortcut(str(raccourci))
+        infos = {"cible": lien.TargetPath, "arguments": lien.Arguments,
+                 "dossier": lien.WorkingDirectory}
+        del lien
+    finally:
+        if com:
+            liberer_com()
+    return infos

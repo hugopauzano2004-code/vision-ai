@@ -35,6 +35,7 @@ from vision import config, demarrage  # noqa: E402
 from vision.camera import Camera  # noqa: E402
 from vision.cerveau import Cerveau  # noqa: E402
 from vision.ecoute import EcouteVocale  # noqa: E402
+from vision.journal import sortie_redirigee  # noqa: E402
 from vision.moteur import MESSAGE_AU_REVOIR, Moteur  # noqa: E402
 from vision.spotify import Spotify  # noqa: E402
 from vision.systeme import (  # noqa: E402
@@ -87,6 +88,8 @@ class AffichageTerminal:
                 print("\nVous : ", end="", flush=True)
         elif genre == "info":
             print(contenu)
+        elif genre == "erreur_voix" and not sortie_redirigee():  # sinon déjà dans vision.log
+            print(f"  [voix] {contenu}")
 
 
 def mode_texte(moteur: Moteur, affichage: AffichageTerminal) -> None:

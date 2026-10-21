@@ -11,6 +11,7 @@ interfaces ne font que déposer des demandes et afficher les événements publi�
     alerte        un minuteur, une alarme ou un rappel arrivé à échéance
     info          un message de service (chargement, phrase ignorée...)
     confirmation  True quand une suppression attend le « oui » de l'utilisateur
+    erreur_voix   une phrase n'a pu être lue à voix haute (aussi écrite dans vision.log)
     ecoute        état du micro (vision.ecoute) : "chargement", "ouvert", "ferme" ou "erreur"
     fin           Vision s'arrête
 
@@ -27,7 +28,8 @@ import anthropic
 
 from vision.cerveau import Cerveau
 from vision.rappels import FORMAT as FORMAT_RAPPEL
-from vision.systeme import notifier
+from vision.journal import consigner
+from vision.systeme import initialiser_com, liberer_com, notifier
 from vision.voix import Voix, sonner
 
 MESSAGE_AU_REVOIR = "À bientôt !"
@@ -86,6 +88,18 @@ class Moteur:
 
     def boucle(self, bilan: bool = True) -> None:
         """À lancer dans un seul fil ; rend la main quand Vision s'arrête."""
+        # Ce fil utilise des objets COM (voix de secours, volume du PC) : COM doit y être
+        # initialisé, puis libéré à la fin, après les objets eux-mêmes.
+        com = initialiser_com()
+        try:
+            self._boucle(bilan)
+        finally:
+            if self.voix:
+                self.voix.liberer()
+            if com:
+                liberer_com()
+
+    def _boucle(self, bilan: bool) -> None:
         if bilan:
             self._bilan()
         self.pret.set()
@@ -162,7 +176,7 @@ class Moteur:
         try:
             self.voix.dire(texte)
         except Exception as erreur:
-            self.publier("info", f"  [voix] phrase non lue : {erreur!r}")
+            self._voix_muette("dire sa réponse", erreur)
         finally:
             self.apres_parole()
             self._etat("veille")
@@ -182,7 +196,7 @@ class Moteur:
                 self._etat("parole")
                 self.voix.dire(texte)
         except Exception as erreur:
-            self.publier("info", f"  [voix] annonce non lue : {erreur!r}")
+            self._voix_muette("annoncer l'alerte", erreur)
         finally:
             self.apres_parole()
             self._etat("veille")
@@ -199,6 +213,14 @@ class Moteur:
                       "echeance": datetime.strptime(r["echeance"], FORMAT_RAPPEL)}
                      for r in list(self.cerveau.rappels.elements)]
         return sorted(elements, key=lambda e: e["echeance"])
+
+    def _voix_muette(self, quoi: str, erreur: Exception) -> None:
+        """Vision ne se tait jamais sans qu'on le voie : l'erreur va dans vision.log et
+        s'affiche (bandeau dans la fenêtre, ligne dans le terminal)."""
+        message = (f"Vision n'a pas pu {quoi} à voix haute (aucune voix disponible : "
+                   f"{erreur!r}). Le texte reste affiché.")
+        consigner(f"[voix] {message}")
+        self.publier("erreur_voix", message)
 
     def _surveiller(self) -> None:
         if self.cerveau.echeance_atteinte():

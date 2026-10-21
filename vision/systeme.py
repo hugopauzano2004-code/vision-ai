@@ -8,6 +8,8 @@ import threading
 from collections.abc import Callable
 from ctypes import wintypes
 
+import comtypes
+
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _user32 = ctypes.WinDLL("user32")
 ERREUR_DEJA_EXISTANT = 183
@@ -39,6 +41,27 @@ $null = $textes.Item(1).AppendChild($xml.CreateTextNode($env:VISION_TEXTE))
 $id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($xml))
 """
+
+
+def initialiser_com() -> bool:
+    """Initialise COM dans le fil courant (voix SAPI, volume du PC, raccourcis...).
+
+    COM s'initialise fil par fil : un objet COM utilisé dans un fil où COM n'est pas
+    initialisé échoue (« CoInitialize n'a pas été appelé »). Renvoie True s'il faudra
+    appeler liberer_com() à la fin du fil, False si ce fil avait déjà COM dans un autre
+    mode (on ne touche alors à rien).
+    """
+    try:
+        comtypes.CoInitializeEx(comtypes.COINIT_APARTMENTTHREADED)
+    except OSError:  # RPC_E_CHANGED_MODE : déjà initialisé autrement par ce fil
+        return False
+    return True  # S_OK, ou S_FALSE (déjà initialisé) : dans les deux cas, à équilibrer
+
+
+def liberer_com() -> None:
+    """À appeler une fois par initialiser_com() réussi, dans le même fil, après avoir
+    relâché les objets COM de ce fil."""
+    comtypes.CoUninitialize()
 
 
 def verrouiller_instance_unique(nom: str = "VisionAssistant") -> int | None:

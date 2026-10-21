@@ -134,6 +134,8 @@ utilisez désormais le raccourci du Bureau.
 | Image noire ou mauvaise caméra | Changez `CAMERA_INDEX` (0, 1...) dans `.env` |
 | Une application ne s'ouvre pas | Son nom dans le menu Démarrer diffère : adaptez `applications.json` |
 | Erreur au démarrage via le raccourci | Lisez `vision.log` dans le dossier du projet |
+| La voix change (voix Windows au lieu de Rémy) | edge-tts injoignable : Vision réessaie (davantage juste après le démarrage), puis prend la voix de secours pour une minute ; la cause exacte est dans `vision.log`. Un « 403 » demande `pip install --upgrade edge-tts` |
+| Vision ne parle plus du tout | Un bandeau « Voix muette » s'affiche dans la fenêtre (ligne `[voix]` dans le terminal) et l'erreur est écrite dans `vision.log`, même lancé depuis un terminal |
 
 ### Installation manuelle (sans `installer.bat`)
 
