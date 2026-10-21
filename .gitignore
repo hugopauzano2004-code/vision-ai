@@ -18,3 +18,4 @@ rappels.json
 Captures Vision/
 vision.log
 *.log
+vision.log.*

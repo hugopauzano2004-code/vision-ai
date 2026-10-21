@@ -33,6 +33,8 @@ minuteurs, alarmes et rappels échus ──► alerte (moteur.py), même au mili
 | `main.py` | Point d'entrée : terminal vocal (par défaut), `--texte` ou `--gui` |
 | `vision/moteur.py` | Le cœur commun aux trois interfaces : demandes, Claude, voix, alertes, confirmations |
 | `vision/interface.py` | La fenêtre (`--gui`, CustomTkinter) et l'icône de la barre système (pystray) |
+| `vision/orbe.py` | L'orbe animé : rendu Pillow lissé, dans son propre fil |
+| `vision/apparence.py` | Toutes les couleurs et tous les réglages visuels (fenêtre, orbe, icône) |
 | `vision/ecoute.py` | Écoute du micro dans son propre fil, découpage en phrases, transcription, mot d'éveil |
 | `vision/cerveau.py` | Dialogue avec Claude, personnalité (prompt système), outils |
 | `vision/camera.py` | Photo à la demande (la webcam n'est allumée que le temps de la photo) |
@@ -156,7 +158,7 @@ copy .env.example .env          # puis remplissez-le
 
 | Élément | Rôle |
 |---|---|
-| Orbe animé | Bleu : en veille ; vert : écoute ; violet : réflexion ; orange : parole |
+| Orbe animé | Gris : chargement ; bleu : en veille ; vert : écoute (suit le volume du micro) ; violet : réflexion ; orange : parole (suit le volume de la voix) |
 | Historique | Vos messages, les réponses de Vision, les alertes (aussi en bandeau en haut) |
 | Zone de saisie | Écrire à Vision (Entrée ou « Envoyer »), même micro ouvert |
 | Texte / Voix | Coupe ou ouvre le micro, sans recharger Whisper |
@@ -169,6 +171,14 @@ La croix réduit Vision dans la barre système (icône près de l'horloge) sans 
 clic droit sur l'icône pour l'afficher ou quitter. La fenêtre ne se fige jamais : Claude,
 la voix et le micro tournent dans leurs propres fils et lui envoient leurs messages par une
 file. Aucun clic ne déclenche d'action sensible, et rien n'écoute sur le réseau.
+
+L'orbe (halo qui respire, anneaux qui tournent à des vitesses différentes, particules en
+orbite) est dessiné à environ 30 images par seconde dans son propre fil, lissé par
+suréchantillonnage ; les changements d'état sont fondus en une demi-seconde. Il s'arrête
+complètement quand la fenêtre est réduite dans la barre système. Mesuré sur un PC à
+12 cœurs logiques : 12 à 23 % d'un cœur fenêtre visible (1 à 2 % du processeur), environ
+1 % fenêtre cachée. Couleurs, vitesses, taille et nombre d'images par seconde se règlent
+dans `vision/apparence.py` (par exemple `IMAGES_PAR_SECONDE = 20` pour consommer moins).
 
 Le raccourci du Bureau lance toujours le mode vocal sans fenêtre ; pour la fenêtre, lancez
 `pythonw main.py --gui` (ou ajoutez `--gui` à la cible du raccourci).

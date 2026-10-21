@@ -1,7 +1,8 @@
 """Fenêtre de Vision (python main.py --gui), avec une icône dans la barre système.
 
 La fenêtre ne fait qu'afficher et transmettre : le cœur (vision.moteur.Moteur) tourne
-dans son propre fil, l'écoute du micro dans un autre. Ils publient leurs événements
+dans son propre fil, l'écoute du micro dans un autre, le dessin de l'orbe dans un
+troisième (vision.orbe). Le cœur et l'écoute publient leurs événements
 dans une file que la fenêtre lit toutes les 50 ms. Aucun appel à Claude, à la voix ou
 au micro ne passe par le fil de la fenêtre, qui ne se fige donc jamais.
 
@@ -9,10 +10,8 @@ Aucun clic ne déclenche d'action sensible : les boutons Oui / Non ne font qu'en
 la réponse « oui » ou « non » à une confirmation que Vision a lui-même demandée.
 """
 
-import math
 import queue
 import threading
-import time
 from datetime import datetime
 from pathlib import Path
 
@@ -21,99 +20,23 @@ import pystray
 from PIL import Image, ImageDraw
 
 from vision import config, demarrage
+from vision.apparence import (COULEUR_VISION, COULEUR_VOUS, COULEURS_BARRE, ETATS_ORBE, FOND,
+                              FOND_PANNEAU, TEXTE_DISCRET)
 from vision.cerveau import Cerveau
 from vision.dates import heure_en_mots, jour_en_mots
 from vision.ecoute import EcouteVocale
 from vision.moteur import Moteur
+from vision.orbe import Orbe
 from vision.systeme import ecouter_demandes_affichage
 from vision.voix import Voix
 
 FICHIER_ICONE = Path(__file__).resolve().parent.parent / "vision.ico"
 PERIODE_LECTURE = 50  # ms entre deux lectures de la file d'événements
-PERIODE_ANIMATION = 33  # ms, environ 30 images par seconde
 PERIODE_AGENDA = 1000  # ms
 DUREE_BANDEAU_ALERTE = 15_000  # ms
 DELAI_FERMETURE_FORCEE = 15_000  # ms : si le cœur est bloqué (appel à Claude très long)
 MOTS_QUITTER = {"quitter", "quit", "exit"}
-
-FOND = "#15171e"
-FOND_PANNEAU = "#1d2029"
-TEXTE_DISCRET = "#8b93a7"
-ETATS = {  # libellé, couleur de l'orbe
-    "veille": ("En veille", "#4a78c2"),
-    "ecoute": ("Écoute…", "#36d39a"),
-    "reflexion": ("Réflexion…", "#a46bff"),
-    "parole": ("Parole…", "#ffb44d"),
-    "chargement": ("Chargement…", "#8b93a7"),
-}
-# Pastille de l'icône de la barre système (sans pastille : micro fermé)
-COULEURS_BARRE = {"chargement": "#8b93a7", "ouvert": "#36d39a", "muet": "#ffb44d",
-                  "erreur": "#ff5c5c"}
-# Pulsation de l'orbe : amplitude (px) et vitesse (rad/s)
-PULSATIONS = {"veille": (3, 1.2), "ecoute": (9, 5.0), "reflexion": (3, 2.5), "parole": (11, 8.0),
-              "chargement": (4, 3.0)}
-
-
-def _melanger(couleur: str, fond: str, part: float) -> str:
-    """Couleur intermédiaire entre `fond` (part 0) et `couleur` (part 1)."""
-    a = [int(couleur[i:i + 2], 16) for i in (1, 3, 5)]
-    b = [int(fond[i:i + 2], 16) for i in (1, 3, 5)]
-    return "#" + "".join(f"{round(y + (x - y) * part):02x}" for x, y in zip(a, b))
-
-
-class Orbe(ctk.CTkCanvas):
-    """Orbe animé : sa couleur et sa pulsation indiquent l'état de Vision."""
-
-    TAILLE = 220
-    RAYON = 50
-
-    def __init__(self, master):
-        super().__init__(master, width=self.TAILLE, height=self.TAILLE, bg=FOND_PANNEAU,
-                         highlightthickness=0)
-        self.etat = "veille"
-        self._halos = [self.create_oval(0, 0, 0, 0, outline="") for _ in range(4)]
-        self._coeur = self.create_oval(0, 0, 0, 0, outline="")
-        self._reflet = self.create_oval(0, 0, 0, 0, outline="")
-        self._arc = self.create_arc(0, 0, 0, 0, style="arc", width=4, extent=100)
-        self._actif = True
-        self._animer()
-
-    def suspendre(self) -> None:
-        """Fenêtre cachée : plus aucune image calculée."""
-        self._actif = False
-
-    def reprendre(self) -> None:
-        if not self._actif:
-            self._actif = True
-            self._animer()
-
-    def _cercle(self, element, rayon: float) -> None:
-        c = self.TAILLE / 2
-        self.coords(element, c - rayon, c - rayon, c + rayon, c + rayon)
-
-    def _animer(self) -> None:
-        if not self._actif:
-            return
-        t = time.monotonic()
-        couleur = ETATS[self.etat][1]
-        amplitude, vitesse = PULSATIONS[self.etat]
-        onde = abs(math.sin(t * vitesse)) if self.etat == "parole" else math.sin(t * vitesse)
-        rayon = self.RAYON + amplitude * onde
-        for i, halo in enumerate(self._halos):  # du plus grand au plus petit
-            ecart = (4 - i) * 11 * (1 + 0.12 * onde)
-            self._cercle(halo, rayon + ecart)
-            self.itemconfig(halo, fill=_melanger(couleur, FOND_PANNEAU, 0.08 + 0.07 * i))
-        self._cercle(self._coeur, rayon)
-        self.itemconfig(self._coeur, fill=couleur)
-        self._cercle(self._reflet, rayon * 0.55)
-        self.itemconfig(self._reflet, fill=_melanger("#ffffff", couleur, 0.18))
-        if self.etat == "reflexion":  # arc qui tourne autour de l'orbe
-            self._cercle(self._arc, rayon + 30)
-            self.itemconfig(self._arc, state="normal", outline=_melanger("#ffffff", couleur, 0.5),
-                            start=(t * 240) % 360)
-        else:
-            self.itemconfig(self._arc, state="hidden")
-        self.after(PERIODE_ANIMATION, self._animer)
+# Couleurs, orbe et icône : vision/apparence.py
 
 
 class FenetreVision(ctk.CTk):
@@ -171,7 +94,7 @@ class FenetreVision(ctk.CTk):
         gauche.grid_columnconfigure(0, weight=1)
         gauche.grid_rowconfigure(6, weight=1)
 
-        self.orbe = Orbe(gauche)
+        self.orbe = Orbe(gauche, ctk.ScalingTracker.get_widget_scaling(gauche))
         self.orbe.grid(row=0, column=0, pady=(16, 0))
         self.libelle_etat = ctk.CTkLabel(gauche, text="En veille", text_color=TEXTE_DISCRET)
         self.libelle_etat.grid(row=1, column=0, pady=(0, 12))
@@ -206,8 +129,8 @@ class FenetreVision(ctk.CTk):
         self.historique = ctk.CTkTextbox(droite, fg_color=FOND_PANNEAU, wrap="word",
                                          state="disabled", corner_radius=12)
         self.historique.grid(row=1, column=0, sticky="nsew")
-        for etiquette, couleur in (("nom_vous", "#7fb2ff"), ("nom_vision", "#ffb44d"),
-                                   ("alerte", "#ffb44d"), ("info", TEXTE_DISCRET)):
+        for etiquette, couleur in (("nom_vous", COULEUR_VOUS), ("nom_vision", COULEUR_VISION),
+                                   ("alerte", COULEUR_VISION), ("info", TEXTE_DISCRET)):
             self.historique.tag_config(etiquette, foreground=couleur)
 
         self.barre_confirmation = ctk.CTkFrame(droite, fg_color="#2a2440", corner_radius=10)
@@ -331,12 +254,24 @@ class FenetreVision(ctk.CTk):
         if etat == "veille" and self.etat_ecoute == "chargement":
             etat = "chargement"
         self.orbe.etat = etat
-        libelle = ETATS[etat][0]
+        # L'orbe suit le volume réel : le micro à l'écoute, la synthèse vocale en parole.
+        if etat == "ecoute":
+            self.orbe.source_niveau = self._niveau_micro
+        elif etat == "parole" and self.moteur.voix is not None:
+            self.orbe.source_niveau = self.moteur.voix.niveau
+        else:
+            self.orbe.source_niveau = None
+        libelle = ETATS_ORBE[etat]["libelle"]
         if etat == "veille" and self.etat_ecoute == "ouvert":
             libelle = f"En veille, dites « {config.MOT_EVEIL.capitalize()} »"
         elif etat == "veille" and self.etat_ecoute == "erreur":
             libelle = "Micro indisponible"
         self.libelle_etat.configure(text=libelle)
+
+    def _niveau_micro(self) -> float | None:
+        """Appelée par le fil de l'orbe : ne lit qu'un nombre, sans toucher à Tk."""
+        oreille = self.ecoute.oreille
+        return oreille.niveau_relatif() if oreille is not None else None
 
     def _ecrire(self, nom: str | None, texte: str, etiquette: str) -> None:
         self.historique.configure(state="normal")
@@ -458,7 +393,7 @@ def _images_barre() -> dict[str, Image.Image]:
         base = Image.open(FICHIER_ICONE).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
     else:
         base = Image.new("RGBA", (64, 64))
-        ImageDraw.Draw(base).ellipse((4, 4, 60, 60), fill=ETATS["veille"][1])
+        ImageDraw.Draw(base).ellipse((4, 4, 60, 60), fill=ETATS_ORBE["veille"]["couleur"])
     images = {"ferme": base}
     for etat, couleur in COULEURS_BARRE.items():
         image = base.copy()

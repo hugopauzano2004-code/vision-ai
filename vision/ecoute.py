@@ -41,11 +41,20 @@ class Oreille:
         self._file: queue.Queue[np.ndarray] = queue.Queue()
         self._en_pause = False
         self.seuil = 0.01
+        self.niveau = 0.0  # volume du dernier bloc reçu
         self._flux = None
 
     def _recevoir(self, bloc, _frames, _temps, _statut):
         if not self._en_pause:
-            self._file.put(bloc[:, 0].copy())
+            son = bloc[:, 0].copy()
+            self.niveau = _rms(son)
+            self._file.put(son)
+
+    def niveau_relatif(self) -> float:
+        """Volume capté entre 0 (bruit de fond) et 1 (voix forte), pour l'orbe."""
+        if self._en_pause or self._flux is None:
+            return 0.0
+        return min(1.0, max(0.0, (self.niveau - self.seuil * 0.6) / (self.seuil * 5)))
 
     def demarrer(self) -> None:
         # Un flux neuf à chaque démarrage : la fenêtre peut couper puis rouvrir le micro

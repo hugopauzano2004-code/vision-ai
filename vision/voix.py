@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import time
 import winsound
 
 import comtypes.client
@@ -12,7 +13,18 @@ from faster_whisper.audio import decode_audio
 
 TAUX_EDGE = 24000  # Hz, fréquence des MP3 renvoyés par edge-tts
 DELAI_MAX_EDGE = 15  # secondes avant de basculer sur la voix de secours
+IMAGES_ENVELOPPE = 30  # mesures de volume par seconde (pour l'orbe)
 CATEGORIE_ONECORE = r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices"
+
+
+def _enveloppe(audio) -> np.ndarray:
+    """Volume de `audio`, IMAGES_ENVELOPPE fois par seconde, ramené entre 0 et 1."""
+    pas = TAUX_EDGE // IMAGES_ENVELOPPE
+    n = len(audio) // pas
+    if not n:
+        return np.zeros(0)
+    volumes = np.sqrt(np.mean(np.square(audio[:n * pas].reshape(n, pas)), axis=1))
+    return np.clip(volumes / max(float(np.percentile(volumes, 95)), 1e-6), 0, 1)
 
 
 def sonner(repetitions: int = 3) -> None:
@@ -37,6 +49,8 @@ class Voix:
         self.voix_edge = voix_edge
         self.debit = debit
         self.hauteur = hauteur
+        self._enveloppe = None  # volume de la phrase en cours, IMAGES_ENVELOPPE valeurs/s
+        self._debut_lecture = 0.0
         self._secours = self._creer_voix_secours(voix_secours)
 
     def dire(self, texte: str) -> None:
@@ -47,8 +61,22 @@ class Voix:
             print(f"  [voix] edge-tts indisponible ({erreur!r}), voix de secours.")
             self._secours.Speak(texte)
             return
-        sd.play(audio, TAUX_EDGE)
-        sd.wait()
+        self._enveloppe = _enveloppe(audio)
+        self._debut_lecture = time.monotonic()
+        try:
+            sd.play(audio, TAUX_EDGE)
+            sd.wait()
+        finally:
+            self._enveloppe = None
+
+    def niveau(self) -> float | None:
+        """Volume de la phrase en cours de lecture (0 à 1), pour l'orbe ; None s'il est
+        inconnu (synthèse en cours, voix de secours)."""
+        enveloppe = self._enveloppe
+        if enveloppe is None:
+            return None
+        i = int((time.monotonic() - self._debut_lecture) * IMAGES_ENVELOPPE)
+        return float(enveloppe[i]) if 0 <= i < len(enveloppe) else 0.0
 
     @staticmethod
     def interrompre() -> None:
