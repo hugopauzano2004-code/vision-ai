@@ -12,11 +12,16 @@ micro ──► ecoute.py ──► « Vision » détecté ? ──► cerveau.p
                                                       ├─ outil meteo ──► meteo.py (Open-Meteo)
                                                       ├─ outils spotify_* ──► spotify.py (API Web Spotify)
                                                       ├─ outil ouvrir_application ──► applications.py
-                                                      ├─ outils capture, sites, volume, verrouillage ──► pc.py
+                                                      ├─ outils capture, regarder_ecran, sites, recherche, volume, verrouillage ──► pc.py
                                                       ├─ outil raconter_blague ──► blagues.py (blagues.json)
                                                       ├─ outils memoriser, lister/oublier_souvenir ──► memoire.py (memoire.json)
+                                                      ├─ outils noter, lister/supprimer_note ──► notes.py (notes.json)
+                                                      ├─ outils minuteur, alarme ──► minuteurs.py (en mémoire)
+                                                      ├─ outils ajouter/lister/supprimer_rappel ──► rappels.py (rappels.json)
                                                       ├─ recherche web (serveurs Anthropic)
                                                       └─ outil date_heure
+
+minuteurs, alarmes et rappels échus ──► sonnerie + annonce (main.py), même au milieu d'une conversation
 ```
 
 | Fichier | Rôle |
@@ -31,12 +36,18 @@ micro ──► ecoute.py ──► « Vision » détecté ? ──► cerveau.p
 | `vision/applications.py` | Ouverture des applications Windows par leur nom |
 | `applications.json` | Correspondance « nom prononcé → application », modifiable à la main |
 | `vision/infos.py` | Calculatrice exacte, définitions Wikipédia |
-| `vision/pc.py` | Capture d'écran, sites web, volume du PC, verrouillage |
+| `vision/pc.py` | Capture d'écran (enregistrée ou analysée en mémoire), sites web, recherches dans le navigateur, volume du PC, verrouillage |
 | `sites.json` | Sites web connus (nom prononcé → adresse), modifiable à la main |
 | `vision/blagues.py` | Blague au hasard, sans répéter les dernières racontées |
 | `blagues.json` | La liste des blagues, modifiable à la main |
 | `vision/memoire.py` | Mémoire à long terme : « souviens-toi que... », « qu'est-ce que tu sais sur moi ? », « oublie... » |
 | `memoire.json` | Vos souvenirs (personnel, exclu de Git), créé au premier souvenir |
+| `vision/notes.py` | Notes vocales datées : « note que... », relire, supprimer |
+| `vision/rappels.py` | Rappels datés, annoncés à l'heure dite, bilan au démarrage |
+| `notes.json`, `rappels.json` | Vos notes et rappels (personnels, exclus de Git), créés au premier usage |
+| `vision/minuteurs.py` | Minuteurs et alarmes de la session |
+| `vision/stockage.py` | Listes numérotées en JSON, communes aux souvenirs, notes et rappels |
+| `vision/dates.py` | Dates, heures et durées écrites comme on les dit |
 | `vision/systeme.py` | Lancement sans console : instance unique, fenêtres de message |
 | `creer_raccourci.py` | Crée le raccourci du Bureau (et du démarrage de Windows) |
 | `vision/voix.py` | Synthèse vocale : voix neuronale Rémy (edge-tts), voix Windows Paul en secours hors ligne |
@@ -62,7 +73,7 @@ dans `C:\Users\<vous>\vision-ai`.
 | À copier | À ne pas copier |
 |---|---|
 | Tout le reste, dont `.env` (vos clés et réglages) | `.venv` : il contient des chemins propres à l'ancien PC, `installer.bat` le recrée |
-| `.spotify_cache` si vous voulez éviter de vous reconnecter à Spotify, `memoire.json` pour garder vos souvenirs | `__pycache__`, `vision.log`, `derniere_photo.jpg` |
+| `.spotify_cache` si vous voulez éviter de vous reconnecter à Spotify, `memoire.json`, `notes.json` et `rappels.json` pour garder vos souvenirs, notes et rappels | `__pycache__`, `vision.log`, `derniere_photo.jpg` |
 
 `.env` et `.spotify_cache` sont des fichiers **secrets** : ne les faites pas transiter par
 un mail, un dépôt Git ou un dossier partagé. Si vous ne les copiez pas, pas de souci :
@@ -200,8 +211,10 @@ La clé est le nom exact affiché dans le menu Démarrer (liste complète :
 | Phrase | Effet |
 |---|---|
 | « Vision, prends une capture d'écran » | Tous les écrans, dans `Captures Vision` sur le Bureau (`Capture 2026-09-30 13h00 11s.png`) |
+| « Vision, regarde mon écran et explique-moi cette erreur » | Capture en mémoire envoyée à Claude, qui commente ; rien n'est enregistré sur le disque |
 | « Vision, ouvre YouTube / Gmail / Netflix / Google » | Le site dans le navigateur par défaut ; d'autres sites marchent si Claude connaît leur adresse |
-| « Vision, monte / baisse le volume », « mets le volume à 40 » | Volume général du PC, par pas de 10 % |
+| « Vision, cherche des recettes de crêpes sur Google », « recherche YouTube de... » | La page de résultats dans le navigateur (Google, YouTube, Wikipédia ou Google Maps) |
+| « Vision, monte / baisse le volume », « monte le son de 30 », « mets le volume à 40 » | Volume général du PC, par pas de 10 % sauf écart précisé |
 | « Vision, mets en muet » / « remets le son » | Coupe ou rétablit le son (coupé juste après la confirmation) |
 | « Vision, verrouille le PC » | Verrouille la session, comme Windows+L (après la confirmation) |
 
@@ -218,6 +231,44 @@ musique ».
 | « Vision, comment on dit merci en japonais ? » | Traduction par Claude, avec la prononciation pour les alphabets non latins |
 | « Vision, c'est quoi la photosynthèse ? », « définis le mot algorithme » | Résumé de l'article Wikipédia (fr), reformulé en une ou deux phrases |
 
+## Minuteurs, alarmes et rappels
+
+| Phrase | Effet |
+|---|---|
+| « Vision, mets un minuteur de 10 minutes (pour les pâtes) » | Sonne et l'annonce à la fin, même si vous parlez d'autre chose entre-temps |
+| « Vision, réveille-moi à 7 h 30 », « mets une alarme à 14 h » | Alarme dans les 24 heures qui viennent |
+| « Vision, quels minuteurs sont en cours ? », « annule le minuteur » | Liste avec le temps restant, annulation |
+| « Vision, rappelle-moi demain à 9 h d'appeler le dentiste » | Rappel enregistré dans `rappels.json`, annoncé à l'heure dite |
+| « Vision, qu'est-ce que j'ai demain ? », « supprime le rappel du dentiste » | Agenda des rappels à venir, suppression (après confirmation) |
+
+Minuteurs et alarmes disparaissent à la fermeture de Vision ; les rappels, eux, survivent
+à un redémarrage. Au démarrage, Vision annonce les rappels manqués pendant son absence,
+puis ceux du jour. Si le son du PC est coupé, la sonnerie ne s'entend pas : seule
+l'annonce s'affiche dans la console ou dans `vision.log`.
+
+## Notes et mémoire
+
+| Phrase | Effet |
+|---|---|
+| « Vision, note que je dois appeler le dentiste » | Note datée dans `notes.json` |
+| « Vision, relis-moi mes notes », « supprime la note sur les piles » | Lecture, suppression (après confirmation) |
+| « Vision, souviens-toi que je préfère le thé » | Souvenir dans `memoire.json`, utilisé ensuite pour personnaliser les réponses |
+| « Vision, qu'est-ce que tu sais sur moi ? », « oublie que je préfère le thé » | Liste des souvenirs, oubli (après confirmation) |
+
+## Sécurité et vie privée
+
+- Vision n'exécute que les actions prévues par ses outils, jamais de commande libre :
+  applications de `applications.json` ou du menu Démarrer, sites en http/https, moteurs
+  de recherche listés.
+- Effacer un souvenir, une note ou un rappel demande votre confirmation. C'est garanti par
+  le code : la première demande de suppression est toujours refusée, et seule la même
+  demande répétée après votre réponse est exécutée.
+- L'écran n'est regardé que sur votre demande explicite, une fois par demande. La capture
+  reste en mémoire (elle fait partie de la conversation jusqu'à la fermeture de Vision),
+  n'est jamais écrite sur le disque, et est envoyée à l'API Anthropic comme vos messages.
+- `memoire.json`, `notes.json`, `rappels.json`, `.env` et `.spotify_cache` sont exclus de
+  Git.
+
 ## Réglages utiles (`.env`)
 
 - `VOIX`, `VOIX_DEBIT`, `VOIX_HAUTEUR` : voix edge-tts et réglages (ex. `-8Hz` pour plus
@@ -231,6 +282,6 @@ musique ».
 
 ## Pistes pour la suite
 
-- Nouveaux outils dans `cerveau.py` : domotique, fermer des applis, rappels...
+- Nouveaux outils dans `cerveau.py` : domotique, fermer des applis, rappels récurrents...
 - Interruption de Vision pendant qu'il parle.
-- Mémoire persistante entre les sessions.
+- Minuteurs et alarmes qui survivent à un redémarrage.
