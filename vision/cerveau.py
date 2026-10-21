@@ -185,6 +185,13 @@ OUTILS = [
                     "type": "integer",
                     "description": "Volume en pourcentage (0 à 100), uniquement pour l'action « niveau ».",
                 },
+                "pas": {
+                    "type": "integer",
+                    "description": (
+                        "De combien de points monter ou baisser, uniquement pour « plus » et "
+                        "« moins » quand l'utilisateur le précise (« monte de 30 ») ; 10 sinon."
+                    ),
+                },
             },
             "required": ["action"],
         },
@@ -475,7 +482,9 @@ class Cerveau:
                 elif action == "etat":
                     contenu = pc.etat_volume()
                 else:
-                    contenu = pc.regler_volume(action, appel.input.get("niveau"))
+                    contenu = pc.regler_volume(
+                        action, appel.input.get("niveau"), appel.input.get("pas")
+                    )
             elif appel.name == "calculer":
                 contenu = infos.calculer(appel.input["expression"])
             elif appel.name == "definir":

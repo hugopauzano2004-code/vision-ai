@@ -66,8 +66,9 @@ def etat_volume() -> str:
     return f"Volume du PC à {niveau} %{', son coupé' if volume.GetMute() else ''}."
 
 
-def regler_volume(action: str, niveau: int | None = None) -> str:
-    """Actions : plus, moins, niveau (avec `niveau` de 0 à 100) ou son (rétablir)."""
+def regler_volume(action: str, niveau: int | None = None, pas: int | None = None) -> str:
+    """Actions : plus, moins (de `pas` points, 10 par défaut), niveau (avec `niveau`
+    de 0 à 100) ou son (rétablir)."""
     volume = _volume_windows()
     if action == "son":
         volume.SetMute(0, None)
@@ -78,7 +79,8 @@ def regler_volume(action: str, niveau: int | None = None) -> str:
             raise ValueError("Précise le niveau de volume voulu (0 à 100).")
         cible = niveau
     elif action in ("plus", "moins"):
-        cible = actuel + (PAS_VOLUME if action == "plus" else -PAS_VOLUME)
+        ecart = abs(pas) if pas else PAS_VOLUME
+        cible = actuel + (ecart if action == "plus" else -ecart)
     else:
         raise ValueError(f"Action de volume inconnue : {action}")
     cible = max(0, min(100, cible))
