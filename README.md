@@ -243,8 +243,12 @@ musique ».
 
 Minuteurs et alarmes disparaissent à la fermeture de Vision ; les rappels, eux, survivent
 à un redémarrage. Au démarrage, Vision annonce les rappels manqués pendant son absence,
-puis ceux du jour. Si le son du PC est coupé, la sonnerie ne s'entend pas : seule
-l'annonce s'affiche dans la console ou dans `vision.log`.
+puis ceux du jour. Chaque alerte, en mode vocal comme en mode texte, s'affiche dans le
+terminal (ou `vision.log`), part en notification Windows et sonne, avant d'être lue à voix
+haute : même avec le son coupé ou en `--muet`, elle reste visible.
+
+Quand Vision vous pose une question (« Vous confirmez ? »), répondez directement dans les
+8 secondes, sans redire « Vision ».
 
 ## Notes et mémoire
 
