@@ -12,6 +12,7 @@ from vision.blagues import Blagues
 from vision.camera import Camera
 from vision.memoire import CATEGORIES, Memoire, formater
 from vision.meteo import meteo
+from vision.minuteurs import Minuteurs
 from vision.spotify import Spotify
 
 SYSTEME = """\
@@ -77,6 +78,14 @@ lui ; la dernière version reçue fait foi, complétée par ce que tu as enregis
 effacé depuis. Ils servent à \
 personnaliser tes réponses : utilise-les naturellement quand ils sont utiles, sans \
 rappeler à chaque fois que tu t'en souviens.
+
+Pour un minuteur (« mets un minuteur de dix minutes »), utilise programmer_minuteur avec \
+la durée convertie en secondes ; pour une alarme à une heure précise aujourd'hui ou \
+demain, programmer_alarme. Confirme en une phrase courte : « Minuteur de dix minutes \
+lancé. », « Alarme réglée à sept heures. ». Ils sonnent et sont annoncés tout seuls, \
+même pendant une autre conversation, mais disparaissent si Vision est fermé : pour un \
+rendez-vous plus lointain, propose plutôt un rappel. Les annonces déjà faites te sont \
+signalées entre balises <annonces> au début du message suivant de l'utilisateur.
 
 La transcription vocale peut contenir des erreurs : interprète la demande au plus probable."""
 
@@ -275,6 +284,53 @@ OUTILS = [
         },
     },
     {
+        "name": "programmer_minuteur",
+        "description": "Lance un minuteur qui sonnera et sera annoncé à voix haute à la fin.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "secondes": {
+                    "type": "integer",
+                    "description": "Durée en secondes (de 1 à 86 400), ex. 600 pour dix minutes.",
+                },
+                "libelle": {
+                    "type": "string",
+                    "description": "Nom facultatif donné par l'utilisateur, ex. « pâtes ».",
+                },
+            },
+            "required": ["secondes"],
+        },
+    },
+    {
+        "name": "programmer_alarme",
+        "description": (
+            "Règle une alarme à une heure précise dans les prochaines vingt-quatre heures "
+            "(aujourd'hui, ou demain si l'heure est passée). Elle sonnera et sera annoncée."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "heure": {"type": "string", "description": "Heure au format HH:MM, ex. « 07:30 »."},
+                "libelle": {"type": "string", "description": "Motif facultatif, ex. « réveil »."},
+            },
+            "required": ["heure"],
+        },
+    },
+    {
+        "name": "lister_minuteurs",
+        "description": "Liste les minuteurs et alarmes en cours, avec leur numéro et le temps restant.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "annuler_minuteur",
+        "description": "Annule un ou plusieurs minuteurs ou alarmes, désignés par leur numéro.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"numeros": {"type": "array", "items": {"type": "integer"}}},
+            "required": ["numeros"],
+        },
+    },
+    {
         "name": "verrouiller_pc",
         "description": (
             "Verrouille la session Windows (comme Windows+L), juste après ta réponse. "
@@ -366,6 +422,8 @@ class Cerveau:
         self.applications = Applications()
         self.blagues = Blagues()
         self.memoire = Memoire()
+        self.minuteurs = Minuteurs()
+        self.annonces_faites: list[str] = []  # à signaler à Claude au prochain message
         self.arret_demande = False  # passe à True via l'outil eteindre_vision
         # Actions à faire après que Vision a parlé (couper le son, verrouiller...),
         # sinon sa confirmation ne s'entendrait pas.
@@ -380,19 +438,34 @@ class Cerveau:
         self.messages: list = []
         self.souvenirs_transmis = ""  # dernier bloc <souvenirs> joint à un message
 
-    def _avec_souvenirs(self, texte: str) -> str:
-        # Les souvenirs vont dans le message et non dans le prompt système : modifier
-        # celui-ci en cours de conversation invaliderait les blocs de réflexion déjà
-        # reçus. On ne les rejoint que s'ils ont changé depuis le dernier envoi.
+    def echeance_atteinte(self) -> bool:
+        """Un minuteur ou une alarme doit-il être annoncé ? (appelé très souvent)"""
+        return self.minuteurs.echeance_atteinte()
+
+    def annonces_dues(self) -> list[str]:
+        """Annonces à faire maintenant ; elles seront signalées à Claude au prochain message."""
+        annonces = self.minuteurs.echus()
+        self.annonces_faites += annonces
+        return annonces
+
+    def _preparer_message(self, texte: str) -> str:
+        # Souvenirs et annonces vont dans le message et non dans le prompt système :
+        # modifier celui-ci en cours de conversation invaliderait les blocs de
+        # réflexion déjà reçus. Les souvenirs ne sont rejoints que s'ils ont changé.
+        contexte = []
+        if self.annonces_faites:
+            annonces, self.annonces_faites = self.annonces_faites, []
+            contexte.append(f"<annonces>\nTu viens d'annoncer, sans que l'utilisateur ait rien "
+                            f"demandé :\n" + "\n".join(annonces) + "\n</annonces>")
         souvenirs = formater(self.memoire.pertinents(texte))
-        if not souvenirs or souvenirs == self.souvenirs_transmis:
-            return texte
-        self.souvenirs_transmis = souvenirs
-        return (f"<souvenirs>\nCe que tu sais de l'utilisateur (numéro, catégorie, date "
-                f"d'enregistrement) :\n{souvenirs}\n</souvenirs>\n\n{texte}")
+        if souvenirs and souvenirs != self.souvenirs_transmis:
+            self.souvenirs_transmis = souvenirs
+            contexte.append(f"<souvenirs>\nCe que tu sais de l'utilisateur (numéro, catégorie, "
+                            f"date d'enregistrement) :\n{souvenirs}\n</souvenirs>")
+        return "\n\n".join([*contexte, texte])
 
     def repondre(self, texte: str) -> str:
-        self.messages.append({"role": "user", "content": self._avec_souvenirs(texte)})
+        self.messages.append({"role": "user", "content": self._preparer_message(texte)})
         reprises = 0
         while True:
             reponse = self.client.beta.messages.create(
@@ -499,6 +572,14 @@ class Cerveau:
             elif appel.name == "oublier_souvenir":
                 oublies = self.memoire.oublier(appel.input["numeros"])
                 contenu = "Souvenirs effacés :\n" + formater(oublies)
+            elif appel.name == "programmer_minuteur":
+                contenu = self.minuteurs.minuteur(appel.input["secondes"], appel.input.get("libelle", ""))
+            elif appel.name == "programmer_alarme":
+                contenu = self.minuteurs.alarme(appel.input["heure"], appel.input.get("libelle", ""))
+            elif appel.name == "lister_minuteurs":
+                contenu = self.minuteurs.lister()
+            elif appel.name == "annuler_minuteur":
+                contenu = self.minuteurs.annuler(appel.input["numeros"])
             elif appel.name == "verrouiller_pc":
                 self.apres_reponse.append(pc.verrouiller)
                 contenu = "Le PC sera verrouillé juste après ta réponse."

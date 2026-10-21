@@ -6,11 +6,21 @@ import io
 import comtypes.client
 import edge_tts
 import sounddevice as sd
+import numpy as np
 from faster_whisper.audio import decode_audio
 
 TAUX_EDGE = 24000  # Hz, fréquence des MP3 renvoyés par edge-tts
 DELAI_MAX_EDGE = 15  # secondes avant de basculer sur la voix de secours
 CATEGORIE_ONECORE = r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices"
+
+
+def sonner(repetitions: int = 3) -> None:
+    """Sonnerie des minuteurs, alarmes et rappels : des « bip-bip » d'environ 2 secondes."""
+    t = np.arange(int(TAUX_EDGE * 0.12)) / TAUX_EDGE
+    bip = 0.3 * np.sin(2 * np.pi * 880 * t) * np.hanning(t.size)  # sans clic au début et à la fin
+    court, long = np.zeros(int(TAUX_EDGE * 0.08)), np.zeros(int(TAUX_EDGE * 0.4))
+    sd.play(np.tile(np.concatenate([bip, court, bip, long]), repetitions).astype(np.float32), TAUX_EDGE)
+    sd.wait()
 
 
 class Voix:

@@ -21,6 +21,8 @@ if SANS_CONSOLE:
 os.chdir(DOSSIER)
 
 import argparse  # noqa: E402
+import queue  # noqa: E402
+import threading  # noqa: E402
 import time  # noqa: E402
 
 import anthropic  # noqa: E402
@@ -34,7 +36,7 @@ from vision.systeme import (  # noqa: E402
     surveiller_raccourci,
     verrouiller_instance_unique,
 )
-from vision.voix import Voix  # noqa: E402
+from vision.voix import Voix, sonner  # noqa: E402
 
 DELAI_COMMANDE = 8.0  # secondes pour parler après un « Vision » seul
 MOTS_QUITTER = {"quitter", "quit", "exit", "stop"}  # à taper seuls en mode texte
@@ -76,11 +78,48 @@ def demander(cerveau: Cerveau, texte: str) -> str:
         return "Une erreur est survenue côté serveur."
 
 
+def annoncer(cerveau: Cerveau, voix: Voix | None) -> None:
+    """Fait sonner et annonce les minuteurs et alarmes arrivés à échéance."""
+    for texte in cerveau.annonces_dues():
+        print(f"\n[annonce] Vision : {texte}")
+        sonner()  # même en --muet : sans sonnerie, un minuteur passerait inaperçu
+        if voix:
+            voix.dire(texte)
+
+
 def mode_texte(cerveau: Cerveau, voix: Voix | None) -> None:
     print(f"Mode texte. Tapez votre message ; pour fermer Vision : « quitter », « exit », "
           f"« stop », Ctrl+C ou {config.RACCOURCI_ARRET.upper()}.")
+    # Le clavier est lu dans un autre fil pour que les minuteurs puissent sonner
+    # pendant qu'on tape. Il n'affiche « Vous : » qu'une fois la réponse précédente donnée.
+    lignes: queue.Queue[str | None] = queue.Queue()
+    pret = threading.Event()
+
+    def lire_clavier() -> None:
+        while True:
+            pret.wait()
+            pret.clear()
+            try:
+                lignes.put(input("\nVous : "))
+            except (EOFError, OSError):
+                lignes.put(None)
+                return
+
+    threading.Thread(target=lire_clavier, daemon=True, name="clavier").start()
     while True:
-        texte = input("\nVous : ").strip()
+        pret.set()
+        # Attente par petites tranches : un get() sans délai ignorerait Ctrl+C sous Windows.
+        while True:
+            try:
+                ligne = lignes.get(timeout=0.5)
+                break
+            except queue.Empty:
+                if cerveau.echeance_atteinte():
+                    annoncer(cerveau, voix)
+                    print("\nVous : ", end="", flush=True)
+        if ligne is None:
+            raise EOFError
+        texte = ligne.strip()
         if not texte:
             continue
         if texte.lower().strip(" .!") in MOTS_QUITTER:
@@ -116,7 +155,13 @@ def mode_vocal(cerveau: Cerveau, voix: Voix) -> None:
     ecoute_active_jusqua = 0.0
     try:
         while True:
-            segments = oreille.transcrire(oreille.attendre_phrase())
+            audio = oreille.attendre_phrase(interrompre=cerveau.echeance_atteinte)
+            if audio is None:  # un minuteur ou une alarme à annoncer
+                oreille.pause()  # sinon Vision s'entend sonner
+                annoncer(cerveau, voix)
+                oreille.reprendre()
+                continue
+            segments = oreille.transcrire(audio)
             texte = " ".join(segments)
             if not texte:
                 continue

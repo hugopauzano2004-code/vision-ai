@@ -4,6 +4,7 @@ import collections
 import queue
 import re
 import unicodedata
+from collections.abc import Callable
 
 import numpy as np
 import sounddevice as sd
@@ -17,6 +18,7 @@ DUREE_MIN = 0.5  # en dessous, on considère que c'est un bruit
 # Avec de la musique en fond, le son ne s'arrête jamais : on coupe alors des blocs
 # de cette durée pour ne pas attendre trop longtemps avant de transcrire.
 DUREE_MAX = 10.0
+BLOCS_VERIFICATION = int(0.5 / DUREE_BLOC)  # échéances (minuteurs...) vérifiées toutes les 0,5 s
 
 # Transcriptions approximatives du mot d'éveil par Whisper (sans accents ni
 # ponctuation). La liste est volontairement fermée : « vision » est un mot courant,
@@ -72,16 +74,24 @@ class Oreille:
         while not self._file.empty():
             self._file.get_nowait()
 
-    def attendre_phrase(self) -> np.ndarray:
-        """Bloque jusqu'à ce qu'une phrase complète ait été prononcée."""
+    def attendre_phrase(self, interrompre: Callable[[], bool] | None = None) -> np.ndarray | None:
+        """Bloque jusqu'à ce qu'une phrase complète ait été prononcée.
+
+        Tant que personne ne parle, `interrompre` est consultée toutes les demi-secondes :
+        si elle renvoie True, on rend la main (None), par exemple pour faire sonner un minuteur.
+        """
         while True:
             # On garde 0,3 s avant le début détecté pour ne pas couper la première syllabe.
             avant = collections.deque(maxlen=10)
+            blocs_attendus = 0
             while True:
                 bloc = self._file.get()
                 if _rms(bloc) > self.seuil:
                     break
                 avant.append(bloc)
+                blocs_attendus += 1
+                if interrompre and blocs_attendus % BLOCS_VERIFICATION == 0 and interrompre():
+                    return None
 
             phrase = [*avant, bloc]
             silence = 0.0
