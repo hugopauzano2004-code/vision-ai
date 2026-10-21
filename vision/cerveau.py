@@ -56,6 +56,15 @@ Pour les commandes du PC, confirme l'action en une phrase très courte, sans dé
 techniques ni chemin de fichier : « Capture d'écran enregistrée. », « J'ouvre YouTube. », \
 « Volume à soixante pour cent. », « Je coupe le son. », « Son rétabli. », « PC verrouillé. ».
 
+Pour piloter la musique ou la vidéo en cours, quel que soit le lecteur (YouTube, \
+Spotify, VLC...), utilise controle_media : « pause », « mets pause », « reprends », \
+« relance la musique » → lecture_pause ; « suivant », « chanson suivante » → suivant ; \
+« précédent », « reviens en arrière » → precedent ; « arrête la musique », « stop » → \
+stop. « Mets pause » et « reprends » envoient la même touche lecture/pause, qui bascule \
+d'un état à l'autre. Windows ne dit pas si la lecture est en cours : réponds seulement \
+« C'est fait. » ou une phrase aussi courte, sans jamais affirmer que la musique est en \
+lecture, en pause ou arrêtée.
+
 Pour un calcul, donne le résultat en une phrase, par exemple « 235 fois 12 font 2 820. ». \
 Si l'outil calculer renvoie une erreur, explique simplement pourquoi le calcul est impossible.
 
@@ -235,6 +244,21 @@ OUTILS = [
                 },
             },
             "required": ["requete"],
+        },
+    },
+    {
+        "name": "controle_media",
+        "description": (
+            "Envoie une touche média de Windows au lecteur actif (YouTube, Spotify, VLC...) : "
+            "lecture_pause (met en pause ou reprend, même touche), suivant, precedent, stop. "
+            "Ne dit pas si la lecture est en cours."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["lecture_pause", "suivant", "precedent", "stop"]},
+            },
+            "required": ["action"],
         },
     },
     {
@@ -493,9 +517,11 @@ OUTILS_SPOTIFY = [
         "name": "spotify_controle",
         "description": (
             "Contrôle la lecture Spotify en cours : pause, reprendre, morceau suivant ou "
-            "précédent, savoir ce qui joue. Ses actions de volume ne règlent que Spotify : "
-            "à n'utiliser que si l'utilisateur parle explicitement de Spotify ou de la "
-            "musique (« monte la musique ») ; sinon, utilise volume_pc."
+            "précédent, savoir ce qui joue. Pour pause, reprendre, suivant et précédent, "
+            "seulement si l'utilisateur nomme Spotify ; sinon, utilise controle_media. Ses "
+            "actions de volume ne règlent que Spotify : à n'utiliser que si l'utilisateur "
+            "parle explicitement de Spotify ou de la musique (« monte la musique ») ; sinon, "
+            "utilise volume_pc."
         ),
         "input_schema": {
             "type": "object",
@@ -518,7 +544,10 @@ OUTILS_SPOTIFY = [
 CONSIGNE_SPOTIFY = """
 
 Tu contrôles Spotify avec les outils spotify_*. Pour simplement ouvrir Spotify sans \
-lancer de musique, utilise ouvrir_application. Après une action musicale réussie, \
+lancer de musique, utilise ouvrir_application. Pour mettre en pause, reprendre ou changer \
+de morceau sans que Spotify soit nommé, utilise controle_media, qui marche avec tous les \
+lecteurs ; spotify_controle sert quand l'utilisateur dit « Spotify » ou demande ce qui \
+joue. Après une action musicale réussie, \
 confirme en quelques mots seulement, par exemple « C'est parti. » ou « Voilà. »."""
 
 MAX_REPRISES = 5  # limite des pause_turn consécutifs (recherche web longue)
@@ -723,6 +752,8 @@ class Cerveau:
                 contenu = pc.rechercher_dans_navigateur(
                     appel.input["requete"], appel.input.get("moteur", "google")
                 )
+            elif appel.name == "controle_media":
+                contenu = pc.controle_media(appel.input["action"])
             elif appel.name == "volume_pc":
                 action = appel.input["action"]
                 if action == "muet":

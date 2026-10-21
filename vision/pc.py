@@ -1,4 +1,5 @@
-"""Contrôle du PC : capture d'écran, sites web et recherches, volume, verrouillage."""
+"""Contrôle du PC : capture d'écran, sites web et recherches, volume, touches média,
+verrouillage."""
 
 import base64
 import ctypes
@@ -6,6 +7,7 @@ import io
 import json
 import math
 import webbrowser
+from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote_plus, urlparse
@@ -22,6 +24,17 @@ FICHIER_SITES = Path(__file__).resolve().parent.parent / "sites.json"
 COTE_MAX_ANALYSE = 2576
 PIXELS_MAX_ANALYSE = 3_750_000
 PAS_VOLUME = 10  # points de pourcentage pour « monte / baisse le volume »
+# Touches média de Windows (codes de touches virtuelles) : la liste fermée des actions.
+TOUCHES_MEDIA = {
+    "lecture_pause": 0xB3,  # VK_MEDIA_PLAY_PAUSE : met en pause et reprend
+    "suivant": 0xB0,        # VK_MEDIA_NEXT_TRACK
+    "precedent": 0xB1,      # VK_MEDIA_PREV_TRACK
+    "stop": 0xB2,           # VK_MEDIA_STOP
+}
+INPUT_KEYBOARD = 1
+KEYEVENTF_EXTENDEDKEY = 0x1
+KEYEVENTF_KEYUP = 0x2
+_user32 = ctypes.WinDLL("user32", use_last_error=True)
 MOTEURS_RECHERCHE = {
     "google": ("Google", "https://www.google.com/search?q="),
     "youtube": ("YouTube", "https://www.youtube.com/results?search_query="),
@@ -136,6 +149,52 @@ def regler_volume(action: str, niveau: int | None = None, pas: int | None = None
     if cible > 0:
         volume.SetMute(0, None)  # monter le son d'un PC en muet doit s'entendre
     return f"Volume du PC passé de {actuel} à {cible} %."
+
+
+class _ClavierInput(ctypes.Structure):
+    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _SourisInput(ctypes.Structure):
+    # Présente seulement pour donner à l'union la taille attendue par Windows.
+    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _Input(ctypes.Structure):
+    class _Union(ctypes.Union):
+        _fields_ = [("ki", _ClavierInput), ("mi", _SourisInput)]
+
+    _anonymous_ = ("u",)
+    _fields_ = [("type", wintypes.DWORD), ("u", _Union)]
+
+
+def appuyer_touche(code: int) -> None:
+    """Simule l'appui puis le relâchement d'une touche virtuelle, comme un vrai clavier."""
+    entrees = (_Input * 2)()
+    for entree, drapeaux in zip(entrees, (KEYEVENTF_EXTENDEDKEY,
+                                          KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP)):
+        entree.type = INPUT_KEYBOARD
+        entree.ki.wVk = code
+        entree.ki.dwFlags = drapeaux
+    envoyees = _user32.SendInput(2, entrees, ctypes.sizeof(_Input))
+    if envoyees != 2:
+        raise OSError(f"Windows a refusé la touche ({ctypes.get_last_error()}).")
+
+
+def controle_media(action: str) -> str:
+    """Touches média de Windows, reçues par le lecteur actif (YouTube, Spotify, VLC...).
+
+    Seules les actions de TOUCHES_MEDIA sont possibles. Windows ne dit pas si la
+    musique joue : le message renvoyé ne prétend donc rien sur l'état de la lecture.
+    """
+    if action not in TOUCHES_MEDIA:
+        raise ValueError(f"Action média inconnue : {action}. Possibles : {', '.join(TOUCHES_MEDIA)}.")
+    appuyer_touche(TOUCHES_MEDIA[action])
+    return (f"Touche média « {action} » envoyée au lecteur actif. Windows ne confirme ni "
+            "l'effet ni l'état de la lecture.")
 
 
 def couper_son() -> None:

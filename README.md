@@ -12,7 +12,7 @@ micro ──► ecoute.py ──► « Vision » détecté ? ──► cerveau.p
                                                       ├─ outil meteo ──► meteo.py (Open-Meteo)
                                                       ├─ outils spotify_* ──► spotify.py (API Web Spotify)
                                                       ├─ outil ouvrir_application ──► applications.py
-                                                      ├─ outils capture, regarder_ecran, sites, recherche, volume, verrouillage ──► pc.py
+                                                      ├─ outils capture, regarder_ecran, sites, recherche, volume, controle_media, verrouillage ──► pc.py
                                                       ├─ outil raconter_blague ──► blagues.py (blagues.json)
                                                       ├─ outils memoriser, lister/oublier_souvenir ──► memoire.py (memoire.json)
                                                       ├─ outils noter, lister/supprimer_note ──► notes.py (notes.json)
@@ -36,7 +36,7 @@ minuteurs, alarmes et rappels échus ──► sonnerie + annonce (main.py), mê
 | `vision/applications.py` | Ouverture des applications Windows par leur nom |
 | `applications.json` | Correspondance « nom prononcé → application », modifiable à la main |
 | `vision/infos.py` | Calculatrice exacte, définitions Wikipédia |
-| `vision/pc.py` | Capture d'écran (enregistrée ou analysée en mémoire), sites web, recherches dans le navigateur, volume du PC, verrouillage |
+| `vision/pc.py` | Capture d'écran (enregistrée ou analysée en mémoire), sites web, recherches dans le navigateur, volume du PC, touches média, verrouillage |
 | `sites.json` | Sites web connus (nom prononcé → adresse), modifiable à la main |
 | `vision/blagues.py` | Blague au hasard, sans répéter les dernières racontées |
 | `blagues.json` | La liste des blagues, modifiable à la main |
@@ -216,12 +216,18 @@ La clé est le nom exact affiché dans le menu Démarrer (liste complète :
 | « Vision, cherche des recettes de crêpes sur Google », « recherche YouTube de... » | La page de résultats dans le navigateur (Google, YouTube, Wikipédia ou Google Maps) |
 | « Vision, monte / baisse le volume », « monte le son de 30 », « mets le volume à 40 » | Volume général du PC, par pas de 10 % sauf écart précisé |
 | « Vision, mets en muet » / « remets le son » | Coupe ou rétablit le son (coupé juste après la confirmation) |
+| « Vision, pause », « reprends », « suivant », « précédent », « arrête la musique » | Touches média de Windows, reçues par le lecteur actif (YouTube, Spotify, VLC...) ; « pause » et « reprends » envoient la même touche lecture/pause |
 | « Vision, verrouille le PC » | Verrouille la session, comme Windows+L (après la confirmation) |
 
 Pour ajouter un site, éditez `sites.json` :
 `"Wikipédia": {"adresse": "https://fr.wikipedia.org", "noms": ["wikipedia", "wiki"]}`.
 « Monte le son » règle le volume du PC ; pour le seul volume de Spotify, dites « monte la
 musique ».
+
+Les touches média marchent sans configuration et avec tous les lecteurs, mais Windows
+ne dit pas si la lecture est en cours : Vision confirme d'un simple « C'est fait. ». Pour
+passer par Spotify lui-même, nommez-le (« mets Spotify en pause ») ; c'est aussi lui qui
+répond à « c'est quoi ce morceau ? ».
 
 ## Infos utiles
 
