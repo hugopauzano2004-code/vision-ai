@@ -13,6 +13,7 @@ __pycache__/
 derniere_photo.jpg
 memoire.json
 notes.json
+rappels.json
 *.tmp
 Captures Vision/
 vision.log

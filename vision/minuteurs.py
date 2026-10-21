@@ -4,18 +4,7 @@ qui doit survivre à un redémarrage, utiliser un rappel)."""
 import threading
 from datetime import datetime, timedelta
 
-
-def duree_en_mots(secondes: int) -> str:
-    """3 750 -> « 1 heure 2 minutes 30 secondes », écrit pour la synthèse vocale."""
-    heures, reste = divmod(max(0, round(secondes)), 3600)
-    minutes, secondes = divmod(reste, 60)
-    morceaux = [f"{n} {unite}{'s' if n > 1 else ''}"
-                for n, unite in ((heures, "heure"), (minutes, "minute"), (secondes, "seconde")) if n]
-    return " ".join(morceaux) or "0 seconde"
-
-
-def heure_en_mots(d: datetime) -> str:
-    return f"{d.hour} h {d.minute:02d}" if d.minute else f"{d.hour} h"
+from vision.dates import duree_en_mots, heure_en_mots
 
 
 class Minuteurs:

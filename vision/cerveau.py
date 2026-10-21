@@ -10,10 +10,12 @@ from vision import infos, pc
 from vision.applications import Applications
 from vision.blagues import Blagues
 from vision.camera import Camera
+from vision.dates import date_en_francais
 from vision.memoire import CATEGORIES, Memoire, formater
 from vision.meteo import meteo
 from vision.minuteurs import Minuteurs
 from vision.notes import Notes
+from vision.rappels import Rappels
 from vision.spotify import Spotify
 
 SYSTEME = """\
@@ -99,6 +101,15 @@ lancé. », « Alarme réglée à sept heures. ». Ils sonnent et sont annoncés
 même pendant une autre conversation, mais disparaissent si Vision est fermé : pour un \
 rendez-vous plus lointain, propose plutôt un rappel. Les annonces déjà faites te sont \
 signalées entre balises <annonces> au début du message suivant de l'utilisateur.
+
+Pour « rappelle-moi demain à neuf heures d'appeler le dentiste », utilise ajouter_rappel. \
+Le texte du rappel est ce qu'il faudra annoncer, formulé pour l'utilisateur (« Appeler \
+le dentiste. »). Pour le jour, écris aujourd'hui, demain ou après-demain quand c'est le \
+cas ; sinon une date AAAA-MM-JJ, en appelant date_heure d'abord si tu n'es pas sûr de la \
+date du jour (« lundi prochain », « dans trois jours »). Si l'heure manque, demande-la. \
+Confirme en une phrase avec le jour et l'heure renvoyés par l'outil. Les rappels sont \
+enregistrés sur le disque, survivent à un redémarrage et sont annoncés tout seuls. Pour \
+l'agenda (« qu'est-ce que j'ai demain ? »), utilise lister_rappels.
 
 La transcription vocale peut contenir des erreurs : interprète la demande au plus probable."""
 
@@ -347,6 +358,42 @@ OUTILS = [
         },
     },
     {
+        "name": "ajouter_rappel",
+        "description": (
+            "Enregistre un rappel annoncé à voix haute au jour et à l'heure dits, même après "
+            "un redémarrage de Vision."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "texte": {"type": "string", "description": "Ce qu'il faut rappeler, ex. « Appeler le dentiste. »."},
+                "jour": {
+                    "type": "string",
+                    "description": "« aujourd'hui », « demain », « après-demain » ou une date AAAA-MM-JJ.",
+                },
+                "heure": {"type": "string", "description": "Heure au format HH:MM, ex. « 09:00 »."},
+            },
+            "required": ["texte", "jour", "heure"],
+        },
+    },
+    {
+        "name": "lister_rappels",
+        "description": "Renvoie les rappels à venir (l'agenda), triés par date, avec leur numéro.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "supprimer_rappel",
+        "description": (
+            "Supprime définitivement un ou plusieurs rappels, désignés par leur numéro. "
+            "Demande la confirmation de l'utilisateur."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"numeros": {"type": "array", "items": {"type": "integer"}}},
+            "required": ["numeros"],
+        },
+    },
+    {
         "name": "programmer_minuteur",
         "description": "Lance un minuteur qui sonnera et sera annoncé à voix haute à la fin.",
         "input_schema": {
@@ -465,22 +512,13 @@ MESSAGE_REFUS = "Désolé, je ne peux pas vous aider sur ce point."
 
 # Outils qui effacent des données : exécutés seulement si l'utilisateur a confirmé dans
 # un message postérieur à la première tentative (voir Cerveau._autorise).
-OUTILS_SENSIBLES = {"oublier_souvenir", "supprimer_note"}
+OUTILS_SENSIBLES = {"oublier_souvenir", "supprimer_note", "supprimer_rappel"}
 MESSAGE_CONFIRMATION = (
     "Rien n'a été effacé : cette suppression est définitive et demande la confirmation de "
     "l'utilisateur. Dis-lui en une phrase ce qui sera effacé et demande-lui s'il confirme. "
     "S'il accepte dans son prochain message, rappelle cet outil avec exactement les mêmes "
     "paramètres."
 )
-
-JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
-MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet",
-        "août", "septembre", "octobre", "novembre", "décembre"]
-
-
-def _date_en_francais(d: datetime) -> str:
-    # Indépendant de la langue configurée dans Windows, contrairement à strftime("%A").
-    return f"{JOURS[d.weekday()]} {d.day} {MOIS[d.month - 1]} {d.year}, {d:%H:%M}"
 
 
 class Cerveau:
@@ -497,6 +535,7 @@ class Cerveau:
         self.memoire = Memoire()
         self.minuteurs = Minuteurs()
         self.notes = Notes()
+        self.rappels = Rappels()
         self.annonces_faites: list[str] = []  # à signaler à Claude au prochain message
         self.arret_demande = False  # passe à True via l'outil eteindre_vision
         # Actions à faire après que Vision a parlé (couper le son, verrouiller...),
@@ -517,14 +556,21 @@ class Cerveau:
         self.confirmables: set[str] = set()
 
     def echeance_atteinte(self) -> bool:
-        """Un minuteur ou une alarme doit-il être annoncé ? (appelé très souvent)"""
-        return self.minuteurs.echeance_atteinte()
+        """Un minuteur, une alarme ou un rappel doit-il être annoncé ? (appelé très souvent)"""
+        return self.minuteurs.echeance_atteinte() or self.rappels.echeance_atteinte()
 
     def annonces_dues(self) -> list[str]:
         """Annonces à faire maintenant ; elles seront signalées à Claude au prochain message."""
-        annonces = self.minuteurs.echus()
+        annonces = self.minuteurs.echus() + self.rappels.echus()
         self.annonces_faites += annonces
         return annonces
+
+    def bilan_demarrage(self) -> str | None:
+        """Rappels manqués pendant que Vision était fermé et rappels du jour."""
+        bilan = self.rappels.bilan_demarrage()
+        if bilan:
+            self.annonces_faites.append(bilan)
+        return bilan
 
     def _preparer_message(self, texte: str) -> str:
         # Souvenirs et annonces vont dans le message et non dans le prompt système :
@@ -620,7 +666,7 @@ class Cerveau:
                     }
                 ]
             elif appel.name == "date_heure":
-                contenu = _date_en_francais(datetime.now())
+                contenu = date_en_francais(datetime.now())
             elif appel.name == "meteo":
                 ville = appel.input.get("ville") or self.ville
                 if not ville:
@@ -677,6 +723,14 @@ class Cerveau:
                 contenu = self.notes.lister()
             elif appel.name == "supprimer_note":
                 contenu = self.notes.supprimer(appel.input["numeros"])
+            elif appel.name == "ajouter_rappel":
+                contenu = self.rappels.ajouter(
+                    appel.input["texte"], appel.input["jour"], appel.input["heure"]
+                )
+            elif appel.name == "lister_rappels":
+                contenu = self.rappels.lister()
+            elif appel.name == "supprimer_rappel":
+                contenu = self.rappels.supprimer(appel.input["numeros"])
             elif appel.name == "programmer_minuteur":
                 contenu = self.minuteurs.minuteur(appel.input["secondes"], appel.input.get("libelle", ""))
             elif appel.name == "programmer_alarme":

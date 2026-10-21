@@ -79,7 +79,7 @@ def demander(cerveau: Cerveau, texte: str) -> str:
 
 
 def annoncer(cerveau: Cerveau, voix: Voix | None) -> None:
-    """Fait sonner et annonce les minuteurs et alarmes arrivés à échéance."""
+    """Fait sonner et annonce les minuteurs, alarmes et rappels arrivés à échéance."""
     for texte in cerveau.annonces_dues():
         print(f"\n[annonce] Vision : {texte}")
         sonner()  # même en --muet : sans sonnerie, un minuteur passerait inaperçu
@@ -105,6 +105,11 @@ def mode_texte(cerveau: Cerveau, voix: Voix | None) -> None:
                 lignes.put(None)
                 return
 
+    bilan = cerveau.bilan_demarrage()
+    if bilan:
+        print(f"\nVision : {bilan}")
+        if voix:
+            voix.dire(bilan)
     threading.Thread(target=lire_clavier, daemon=True, name="clavier").start()
     while True:
         pret.set()
@@ -152,6 +157,9 @@ def mode_vocal(cerveau: Cerveau, voix: Voix) -> None:
         oreille.reprendre()
 
     parler("Bonjour, je suis prêt.")
+    bilan = cerveau.bilan_demarrage()  # rappels manqués pendant l'absence, rappels du jour
+    if bilan:
+        parler(bilan)
     ecoute_active_jusqua = 0.0
     try:
         while True:
