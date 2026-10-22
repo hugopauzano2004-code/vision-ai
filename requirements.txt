@@ -1,6 +1,8 @@
 # Versions testées avec Python 3.13 sous Windows 11.
 anthropic==1.9.0
 faster-whisper==1.2.1
+# av (utilisé par faster-whisper) : la 19.x est bloquée par le Contrôle intelligent des applications de Windows 11
+av==18.1.0
 sounddevice==0.5.6
 numpy==2.5.3
 opencv-python==5.0.0.93
